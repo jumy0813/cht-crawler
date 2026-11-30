@@ -39,8 +39,14 @@ HEADERS = {
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # ==========================================
-# 2. 雙專案獨立設定（中華電信 vs 5G SA / SUCI）
+# 2. 雙專案獨立設定（中華電信 vs 中華電信抽獎/個資資安）
 # ==========================================
+LOTTERY_TOPIC_TERMS = [
+    "抽獎", "個資外洩", "個資事件", "資安事件", "未授權存取", "駭客攻擊",
+    "123262", "0911517964", "簡訊", "抽獎活動", "贈獎活動", "求償", "賠償",
+    "個資", "資安", "贈獎", "外洩",
+]
+
 PROFILES = [
     {
         "id": "cht",
@@ -50,6 +56,8 @@ PROFILES = [
         "alert_img": "alert_card.png",
         "state_file": os.path.join(BASE_DIR, "last_run_state_cht.json"),
         "must_contain": ["中華電信", "中華電", "hinet", "光世代", "mod", "hami"],
+        "topic_must_contain": [],
+        "allow_lottery_words": False,
         "ptt_targets": [
             ("MobileComm", "PTT 行動通訊", "中華電信", 2, False),
             ("Broad_Band", "PTT 光世代固網", "", 1, False),
@@ -63,40 +71,57 @@ PROFILES = [
         ],
     },
     {
-        "id": "5gsa",
-        "name": "5G SA",
-        "csv_file": os.path.join(BASE_DIR, "5gsa_all_platforms.csv"),
-        "dash_img": "dashboard_5gsa.png",
-        "alert_img": "alert_card_5gsa.png",
-        "state_file": os.path.join(BASE_DIR, "last_run_state_5gsa.json"),
-        "must_contain": [
-            "5g sa", "5gsa", "獨立組網", "vonr", "sa網路", "sa 網路", "sa訊號",
-            "5g suci", "5g suci卡", "suci卡", "suci",
-        ],
+        "id": "lottery",
+        "name": "中華電信抽獎",
+        "csv_file": os.path.join(BASE_DIR, "cht_lottery_all_platforms.csv"),
+        "dash_img": "dashboard_lottery.png",
+        "alert_img": "alert_card_lottery.png",
+        "state_file": os.path.join(BASE_DIR, "last_run_state_lottery.json"),
+        "must_contain": ["中華電信", "中華電", "123262", "0911517964"],
+        "topic_must_contain": LOTTERY_TOPIC_TERMS,
+        "allow_lottery_words": True,
         "ptt_targets": [
-            # 同步直抓 SA 與 SUCI，並開啟嚴格過濾避免抓到無關文
-            ("MobileComm", "PTT 行動通訊", "SA", 2, True),
-            ("MobileComm", "PTT 行動通訊", "SUCI", 2, True),
+            ("MobileComm", "PTT 行動通訊", "中華電信", 2, True),
+            ("Gossiping", "PTT 八卦板", "中華電信", 2, True),
         ],
-        "news_query": '("5G SA" OR "5GSA" OR "獨立組網" OR "VoNR" OR "5G SUCI" OR "5G SUCI卡" OR "SUCI卡")',
+        "news_query": (
+            '("中華電信抽獎" OR "中華電信個資外洩" OR "中華電信個資事件" OR "中華電信資安事件"'
+            ' OR "中華電信未授權存取" OR "中華電信駭客攻擊" OR "中華電信123262" OR "中華電信0911517964"'
+            ' OR "中華電信簡訊" OR "中華電信抽獎活動" OR "中華電信贈獎活動" OR "中華電信求償" OR "中華電信賠償")'
+        ),
         "social_targets": [
-            ("Dcard", '("5G SA" OR "5GSA" OR "獨立組網" OR "VoNR" OR "5G SUCI" OR "5G SUCI卡" OR "SUCI卡") site:dcard.tw'),
-            ("Threads", '("5G SA" OR "5GSA" OR "獨立組網" OR "VoNR" OR "5G SUCI" OR "5G SUCI卡" OR "SUCI卡") site:threads.net'),
-            ("Mobile01", '("5G SA" OR "5GSA" OR "獨立組網" OR "VoNR" OR "5G SUCI" OR "5G SUCI卡" OR "SUCI卡") site:mobile01.com'),
+            (
+                "Dcard",
+                '("中華電信抽獎" OR "中華電信個資" OR "中華電信資安" OR "123262" OR "0911517964" OR "中華電信簡訊" OR "中華電信求償" OR "中華電信賠償") site:dcard.tw',
+            ),
+            (
+                "Threads",
+                '("中華電信抽獎" OR "中華電信個資" OR "中華電信資安" OR "123262" OR "0911517964" OR "中華電信簡訊" OR "中華電信求償" OR "中華電信賠償") site:threads.net',
+            ),
+            (
+                "Mobile01",
+                '("中華電信抽獎" OR "中華電信個資" OR "中華電信資安" OR "123262" OR "0911517964" OR "中華電信簡訊" OR "中華電信求償" OR "中華電信賠償") site:mobile01.com',
+            ),
         ],
     },
 ]
 
 # ==========================================
-# 3. 客服進線爆量 4 大原因分類字典 & 過濾器
+# 3. 客服進線爆量分類字典 & 過濾器
 # ==========================================
 CATEGORY_KEYWORDS = {
+    "個資/資安/抽獎簡訊": [
+        "中華電信抽獎", "中華電信個資外洩", "中華電信個資事件", "中華電信資安事件",
+        "中華電信未授權存取", "中華電信駭客攻擊", "中華電信123262", "中華電信0911517964",
+        "中華電信簡訊", "中華電信抽獎活動", "中華電信贈獎活動", "中華電信求償", "中華電信賠償",
+        "個資外洩", "個資事件", "資安事件", "未授權存取", "駭客攻擊", "駭客",
+        "123262", "0911517964", "抽獎活動", "贈獎活動", "求償", "賠償", "抽獎",
+    ],
     "區域/骨幹斷網": [
         "斷線", "斷網", "沒訊號", "無訊號", "網速慢", "很慢", "變慢", "卡頓",
         "連不上", "故障", "當機", "基地台", "收訊差", "ping高", "不穩", "瞬斷",
         "障礙", "亮紅燈", "紅燈", "沒網路", "無網路", "掛掉", "癱瘓", "海纜",
         "連外", "dns", "中華炸了", "中華掛了", "無法撥出", "轉圈圈", "全掛",
-        "切不過去", "抓不到", "降回4g", "掉回4g", "無法開啟",
     ],
     "帳務/簡訊/App異常": [
         "帳單異常", "多扣", "重複扣款", "退費", "收不到簡訊", "簡訊收不到",
@@ -109,14 +134,14 @@ CATEGORY_KEYWORDS = {
     ],
     "資費/續約/攜碼潮": [
         "499", "599", "699", "999", "1399", "攜碼", "np", "違約金",
-        "退傭", "限速", "雙11", "門市排隊", "解約", "資費爭議", "開通", "申請",
+        "退傭", "限速", "雙11", "門市排隊", "解約", "資費爭議",
     ],
 }
 
-NOISE_KEYWORDS = [
+BASE_NOISE_KEYWORDS = [
     "現貨", "配件齊全", "二手", "自售", "出售", "快充", "保護貼", "手機殼",
     "充電頭", "行動電源", "徵求", "開箱", "評測", "代購", "團購",
-    "回饋", "懶人包", "點數", "年終", "抽獎", "開賣", "預購", "徵 ", "合購", "共享",
+    "回饋", "懶人包", "點數", "年終", "開賣", "預購", "徵 ", "合購", "共享",
 ]
 
 REGION_KEYWORDS = {
@@ -211,9 +236,10 @@ OFFLINE_IP_PREFIX_MAP = {
 }
 
 SERVICE_KEYWORDS = {
-    "5G SA/SUCI/VoNR": [
-        "5g sa", "5gsa", "獨立組網", "vonr", "sa網路", "sa 網路",
-        "5g suci", "5g suci卡", "suci卡", "suci",
+    "抽獎/個資/簡訊事件": [
+        "中華電信抽獎", "個資外洩", "個資事件", "資安事件", "未授權存取", "駭客攻擊",
+        "123262", "0911517964", "中華電信簡訊", "抽獎活動", "贈獎活動", "求償", "賠償",
+        "抽獎", "個資", "資安",
     ],
     "光世代/固網": ["光世代", "固網", "寬頻", "小烏龜", "數據機", "wifi", "家裡網路", "家用", "光纖", "pppoe"],
     "行動網路(4G/5G)": ["行動", "5g", "4g", "手機網路", "門號", "基地台", "訊號", "volte", "漫遊", "無法撥出"],
@@ -390,7 +416,7 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword, 
         ("今日累積聲量", f"{len(df_all)} 篇", "#2563EB", 0.18),
         ("⚡ 近 1 小時新動態", f"{last_1h_count} 篇", "#D97706" if last_1h_count > 0 else "#059669", 0.50),
         (
-            "區域/骨幹斷網 (本次)",
+            "異常/個資/斷網 (本次)",
             f"{alert_count} 篇",
             "#DC2626" if alert_count > 0 else "#475569",
             0.82,
@@ -412,13 +438,13 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword, 
     if df_all.empty:
         fig1.text(0.5, 0.45, f"今日 00:00 至今尚無【{keyword}】相關新貼文", ha="center", fontsize=14, color="#94A3B8")
     else:
-        ax1 = fig1.add_axes([0.14, 0.13, 0.34, 0.55], facecolor="white")
+        ax1 = fig1.add_axes([0.15, 0.13, 0.33, 0.55], facecolor="white")
         exploded_cats = df_all["主題分類"].dropna().str.split(" / ").explode()
         cat_counts = exploded_cats.value_counts().sort_values(ascending=True)
 
         bar_colors = []
         for c in cat_counts.index:
-            if c == "區域/骨幹斷網":
+            if c in ("區域/骨幹斷網", "個資/資安/抽獎簡訊"):
                 bar_colors.append("#DC2626")
             elif c == "帳務/簡訊/App異常":
                 bar_colors.append("#D97706")
@@ -462,14 +488,14 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword, 
                 if dt_hour in total_by_hour:
                     total_by_hour[dt_hour] += 1
                     cat_val = str(row.get("主題分類", ""))
-                    if "區域/骨幹斷網" in cat_val or "帳務/簡訊/App異常" in cat_val:
+                    if any(k in cat_val for k in ["區域/骨幹斷網", "個資/資安/抽獎簡訊", "帳務/簡訊/App異常"]):
                         alert_by_hour[dt_hour] += 1
 
         y_total = [total_by_hour[h] for h in hours_list]
         y_alert = [alert_by_hour[h] for h in hours_list]
 
         ax2.plot(range(24), y_total, color="#3B82F6", linewidth=2.2, marker="o", markersize=4, label="全網總聲量")
-        ax2.plot(range(24), y_alert, color="#DC2626", linewidth=2.8, marker="s", markersize=5, label="斷網/系統異常")
+        ax2.plot(range(24), y_alert, color="#DC2626", linewidth=2.8, marker="s", markersize=5, label="異常/個資/斷網")
         ax2.fill_between(range(24), y_alert, color="#FCA5A5", alpha=0.35)
 
         ax2.set_title("分時段異常暴增趨勢（抓突發高峰）", fontsize=13.5, fontweight="bold", color="#1E293B", pad=12)
@@ -497,7 +523,9 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword, 
     )
 
     if not df_all.empty:
-        mask_priority = df_all["主題分類"].astype(str).str.contains("區域/骨幹斷網|帳務/簡訊/App異常|轉播/活動塞車", na=False)
+        mask_priority = df_all["主題分類"].astype(str).str.contains(
+            "區域/骨幹斷網|個資/資安/抽獎簡訊|帳務/簡訊/App異常|轉播/活動塞車", na=False
+        )
         priority_df = df_all[mask_priority]
         display_df = priority_df if not priority_df.empty else df_all
     else:
@@ -531,7 +559,7 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword, 
         spine.set_linewidth(1.2)
 
     list_title = (
-        "🕒 今日最新「異常 / 障礙 / 塞車」貼文時間軸（Top 5）"
+        "🕒 今日最新「異常 / 個資 / 障礙」貼文時間軸（Top 5）"
         if not priority_df.empty
         else "🕒 今日最新「全網討論」貼文時間軸（Top 5）"
     )
@@ -583,7 +611,7 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword, 
     fig2.text(
         0.95,
         0.025,
-        f"統計區間：{today_date_str} 00:00 起 ｜ 異常/斷網貼文：{len(priority_df)} 篇",
+        f"統計區間：{today_date_str} 00:00 起 ｜ 異常/個資貼文：{len(priority_df)} 篇",
         ha="right",
         fontsize=10,
         color="#64748B",
@@ -621,7 +649,27 @@ def classify_article(title, content=""):
     return " / ".join(matched_categories) if matched_categories else "一般諮詢/其他"
 
 
-def fetch_google_rss(query, platform_label, must_contain_kws, max_results=20):
+def matches_profile_rules(text_lower, must_contain_kws, topic_must_contain_kws, allow_lottery_words=False):
+    # 1. 必須包含核心關鍵字（例如中華電信、123262、0911517964）
+    if must_contain_kws and not any(kw.lower() in text_lower for kw in must_contain_kws):
+        return False
+
+    # 2. 若有指定二次主題條件（例如抽獎/個資/資安/簡訊/求償），必須至少命中一項
+    if topic_must_contain_kws and not any(kw.lower() in text_lower for kw in topic_must_contain_kws):
+        return False
+
+    # 3. 雜訊過濾（一般專案過濾「抽獎」，抽獎專案放行「抽獎」）
+    noise_list = list(BASE_NOISE_KEYWORDS)
+    if not allow_lottery_words:
+        noise_list.append("抽獎")
+
+    if any(noise in text_lower for noise in noise_list):
+        return False
+
+    return True
+
+
+def fetch_google_rss(query, platform_label, profile, max_results=20):
     time_bounded_query = f"{query} when:1d"
     encoded_q = urllib.parse.quote(time_bounded_query)
     url = f"https://news.google.com/rss/search?q={encoded_q}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant&tbs=qdr:d"
@@ -636,10 +684,12 @@ def fetch_google_rss(query, platform_label, must_contain_kws, max_results=20):
             title = item.title.text.strip() if item.title else ""
             title_lower = title.lower()
 
-            if not any(kw in title_lower for kw in must_contain_kws):
-                continue
-
-            if any(noise in title_lower for noise in NOISE_KEYWORDS):
+            if not matches_profile_rules(
+                title_lower,
+                profile["must_contain"],
+                profile.get("topic_must_contain", []),
+                profile.get("allow_lottery_words", False),
+            ):
                 continue
 
             link = ""
@@ -673,7 +723,7 @@ def fetch_google_rss(query, platform_label, must_contain_kws, max_results=20):
     return results
 
 
-def fetch_ptt_board(board_name, platform_label, keyword="", pages=2, strict_filter=False, must_contain_kws=None):
+def fetch_ptt_board(board_name, platform_label, keyword="", pages=2, strict_filter=False, profile=None):
     base_url = "https://www.ptt.cc"
     if keyword:
         encoded_kw = urllib.parse.quote(keyword)
@@ -761,9 +811,14 @@ def fetch_ptt_board(board_name, platform_label, keyword="", pages=2, strict_filt
                     if pushes_joined:
                         combined_text += f"\n【推文回報】{pushes_joined}"
 
-                if strict_filter and must_contain_kws:
+                if strict_filter and profile:
                     check_lower = f"{title} {combined_text}".lower()
-                    if not any(kw in check_lower for kw in must_contain_kws):
+                    if not matches_profile_rules(
+                        check_lower,
+                        profile["must_contain"],
+                        profile.get("topic_must_contain", []),
+                        profile.get("allow_lottery_words", False),
+                    ):
                         continue
 
                 category = classify_article(title, combined_text)
@@ -802,7 +857,6 @@ def run_single_profile_crawl(profile):
     dash_img_path = os.path.join(BASE_DIR, profile["dash_img"])
     alert_img_path = os.path.join(BASE_DIR, profile["alert_img"])
     state_file = profile["state_file"]
-    must_contain = profile["must_contain"]
 
     new_data = []
     print(f"\n=== 開始執行【{keyword}】獨立爬蟲專案 ===")
@@ -811,14 +865,14 @@ def run_single_profile_crawl(profile):
         new_data.extend(
             fetch_ptt_board(
                 board_name, label, keyword=kw, pages=pages,
-                strict_filter=strict, must_contain_kws=must_contain
+                strict_filter=strict, profile=profile
             )
         )
 
-    new_data.extend(fetch_google_rss(profile["news_query"], "新聞媒體", must_contain, max_results=20))
+    new_data.extend(fetch_google_rss(profile["news_query"], "新聞媒體", profile, max_results=20))
 
     for platform_name, search_query in profile["social_targets"]:
-        new_data.extend(fetch_google_rss(search_query, platform_name, must_contain, max_results=20))
+        new_data.extend(fetch_google_rss(search_query, platform_name, profile, max_results=20))
         time.sleep(0.8)
 
     column_order = [
@@ -838,7 +892,7 @@ def run_single_profile_crawl(profile):
         try:
             df_old = pd.read_csv(output_file, encoding="utf-8-sig")
             if not df_old.empty and "抓取時間" in df_old.columns:
-                valid_cats = "區域/骨幹斷網|帳務/簡訊/App異常|轉播/活動塞車|資費/續約/攜碼潮|一般諮詢/其他"
+                valid_cats = "區域/骨幹斷網|個資/資安/抽獎簡訊|帳務/簡訊/App異常|轉播/活動塞車|資費/續約/攜碼潮|一般諮詢/其他"
                 df_old_today = df_old[
                     df_old["抓取時間"].astype(str).str.startswith(today_prefix)
                     & df_old["主題分類"].astype(str).str.contains(valid_cats, na=False)
@@ -868,7 +922,9 @@ def run_single_profile_crawl(profile):
     df_final.to_csv(output_file, index=False, encoding="utf-8-sig")
 
     alert_articles = (
-        df_filtered[df_filtered["主題分類"].str.contains("區域/骨幹斷網|帳務/簡訊/App異常|轉播/活動塞車", na=False)]
+        df_filtered[df_filtered["主題分類"].str.contains(
+            "區域/骨幹斷網|個資/資安/抽獎簡訊|帳務/簡訊/App異常|轉播/活動塞車", na=False
+        )]
         if not df_filtered.empty
         else pd.DataFrame(columns=column_order)
     )
@@ -972,7 +1028,7 @@ def send_line_push_for_profile(profile):
     if alerts:
         lines = [
             f"🚨 【{keyword} 客服進線爆量速報】",
-            f"偵測到 {len(alerts)} 篇「{keyword}」異常/斷網/塞車最新討論！",
+            f"偵測到 {len(alerts)} 篇「{keyword}」最新動態！",
             f"⚡ 近 1 小時新動態：{last_1h_count} 篇",
             f"📍 地區熱點（含發文/推文IP）：{region_str}",
             f"📡 影響業務（含推文）：{service_str}",
@@ -991,7 +1047,7 @@ def send_line_push_for_profile(profile):
             f"⚡ 近 1 小時新動態：{last_1h_count} 篇｜今日累積：{total_count} 篇",
             f"📍 地區熱點（含發文/推文IP）：{region_str}",
             f"📡 業務熱點：{service_str}",
-            f"🕒 查詢時間：{now_str}（目前無新增重大斷網告警）",
+            f"🕒 查詢時間：{now_str}（目前無新增異常告警）",
         ]
         if latest_links:
             section_title = "⚡ 近 1 小時重點動態：" if last_1h_count > 0 else "📋 今日重點動態（Top 5）："
