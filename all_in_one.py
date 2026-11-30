@@ -444,7 +444,6 @@ def fetch_google_rss(query, platform_label, max_results=20):
         for item in items[:max_results]:
             title = item.title.text.strip() if item.title else ""
 
-            # 強化抓取連結：避免 XML 解析時抓到空值
             link = ""
             if item.link and item.link.text and item.link.text.strip():
                 link = item.link.text.strip()
@@ -580,7 +579,10 @@ def step_crawl_and_plot(keyword="中華電信"):
     new_data.extend(fetch_ptt_board("Broad_Band", "PTT 光世代固網", keyword="", pages=1))
     new_data.extend(fetch_ptt_board("MOD", "PTT MOD影視", keyword="", pages=1))
 
-    new_data.extend(fetch_google_rss(f"{keyword}", "新聞媒體", max_results=20))
+    # 方式一：新聞媒體只抓帶有異常、障礙、帳務等字眼的報導，過濾掉一般財經/行銷新聞
+    news_query = f"{keyword} (斷線 OR 故障 OR 異常 OR 塞車 OR 訊號 OR 系統 OR 帳單 OR 簡訊)"
+    new_data.extend(fetch_google_rss(news_query, "新聞媒體", max_results=20))
+
     social_targets = [
         ("Dcard", f"{keyword} site:dcard.tw"),
         ("Threads", f"{keyword} site:threads.net"),
@@ -658,8 +660,18 @@ def step_crawl_and_plot(keyword="中華電信"):
     hotspot_target = df_1h if not df_1h.empty else (alert_articles if not alert_articles.empty else df_final)
     region_str, service_str = extract_hotspots(hotspot_target)
 
-    # 將近 1 小時貼文或今日最新貼文存入 state，確保 LINE 通知一定有可點擊連結
-    latest_for_line = df_1h.head(5) if not df_1h.empty else df_final.head(5)
+    # 方式二：限制 LINE 清單只保留與「4 大進線原因」相關的貼文，排除「一般諮詢/其他」
+    df_relevant = (
+        df_final[df_final["主題分類"] != "一般諮詢/其他"]
+        if not df_final.empty
+        else pd.DataFrame(columns=column_order)
+    )
+    df_1h_relevant = (
+        df_1h[df_1h["主題分類"] != "一般諮詢/其他"]
+        if not df_1h.empty
+        else pd.DataFrame(columns=column_order)
+    )
+    latest_for_line = df_1h_relevant.head(5) if not df_1h_relevant.empty else df_relevant.head(5)
 
     state = {
         "keyword": keyword,
@@ -741,14 +753,16 @@ def step_notify():
             f"🕒 查詢時間：{now_str}（目前無新增重大斷網告警）",
         ]
         if latest_links:
-            section_title = "⚡ 近 1 小時最新貼文：" if last_1h_count > 0 else "📋 今日最新動態（Top 5）："
+            section_title = "⚡ 近 1 小時重點動態：" if last_1h_count > 0 else "📋 今日重點動態（Top 5）："
             lines.append(f"━━━━━━━━━━━━━━\n{section_title}")
             for idx, row in enumerate(latest_links[:5], start=1):
                 dt = parse_to_tw_datetime(row.get("發布時間")) or parse_to_tw_datetime(row.get("抓取時間"))
                 time_tag = dt.strftime("%H:%M") if dt else "--:--"
-                lines.append(f"\n{idx}. [{time_tag}] [{row['平台分類']}] {row['文章標題']}")
+                lines.append(f"\n{idx}. [{time_tag}] [{row['主題分類']}] [{row['平台分類']}] {row['文章標題']}")
                 if row.get("文章連結"):
                     lines.append(f"🔗 {row['文章連結']}")
+        else:
+            lines.append("━━━━━━━━━━━━━━\n✅ 今日目前無任何異常、斷線或資費熱議貼文。")
 
     messages = [{"type": "text", "text": "\n".join(lines)}]
 
@@ -777,7 +791,7 @@ def step_notify():
 
     res = requests.post(url, headers=headers, json=payload, timeout=15)
     if res.status_code == 200:
-        print("[LINE 通知] 已成功發送客服爆量歸因雙圖卡與連結！")
+        print("[LINE 通知] 已成功發送過濾後的客服歸因雙圖卡與連結！")
     else:
         print(f"[LINE 失敗] 狀態碼：{res.status_code}，錯誤：{res.text}")
 
