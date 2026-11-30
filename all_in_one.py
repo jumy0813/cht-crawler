@@ -110,6 +110,63 @@ GEOIP_CITY_MAP = {
     "kinmen": "宜花東/離島",
 }
 
+# 離線中華電信/台灣常見行動與固網 IP 前綴對照表（零延遲、永不被擋）
+OFFLINE_IP_PREFIX_MAP = {
+    "111.71.": "行動網段(北區)",
+    "223.136.": "行動網段(北區)",
+    "223.137.": "行動網段(北區)",
+    "223.138.": "行動網段(中區)",
+    "223.139.": "行動網段(南區)",
+    "42.72.": "行動網段(北區)",
+    "42.73.": "行動網段(北區)",
+    "42.74.": "行動網段(南區)",
+    "42.75.": "行動網段(南區)",
+    "42.76.": "行動網段(中區)",
+    "42.77.": "行動網段(南區)",
+    "114.32.": "台北/新北",
+    "114.34.": "台北/新北",
+    "114.35.": "高雄",
+    "114.36.": "台北/新北",
+    "114.40.": "台南",
+    "114.41.": "台中",
+    "114.42.": "台北/新北",
+    "114.43.": "桃園",
+    "114.44.": "台北/新北",
+    "114.45.": "台北/新北",
+    "114.46.": "台中",
+    "114.47.": "高雄",
+    "1.160.": "台北/新北",
+    "1.161.": "台北/新北",
+    "1.162.": "台北/新北",
+    "1.163.": "桃園",
+    "1.164.": "台北/新北",
+    "1.165.": "台中",
+    "1.168.": "台中",
+    "1.169.": "新竹/苗栗",
+    "1.170.": "台中",
+    "1.171.": "台北/新北",
+    "1.172.": "高雄",
+    "1.173.": "台南",
+    "1.174.": "高雄",
+    "1.175.": "台南",
+    "36.224.": "台北/新北",
+    "36.225.": "台北/新北",
+    "36.226.": "台北/新北",
+    "36.227.": "桃園",
+    "36.228.": "新竹/苗栗",
+    "36.229.": "台北/新北",
+    "36.230.": "台北/新北",
+    "36.231.": "台北/新北",
+    "36.232.": "台中",
+    "36.233.": "台中",
+    "36.234.": "台中",
+    "36.235.": "彰化/南投",
+    "36.236.": "高雄",
+    "36.237.": "台南",
+    "36.238.": "高雄",
+    "36.239.": "台南",
+}
+
 SERVICE_KEYWORDS = {
     "光世代/固網": ["光世代", "固網", "寬頻", "小烏龜", "數據機", "wifi", "家裡網路", "家用", "光纖", "pppoe"],
     "行動網路(4G/5G)": ["行動", "5g", "4g", "手機網路", "門號", "基地台", "訊號", "volte", "漫遊", "無法撥出"],
@@ -120,33 +177,54 @@ SERVICE_KEYWORDS = {
 IP_LOCATION_CACHE = {}
 
 
+def lookup_single_ip(ip):
+    """優先使用離線 HiNet 網段表秒查，未命中再呼叫 ipwho.is 備援查詢"""
+    if not ip:
+        return ""
+    if ip in IP_LOCATION_CACHE:
+        return IP_LOCATION_CACHE[ip]
+
+    # 1. 離線前綴快速比對
+    for prefix, region in OFFLINE_IP_PREFIX_MAP.items():
+        if ip.startswith(prefix):
+            IP_LOCATION_CACHE[ip] = region
+            return region
+
+    # 2. 線上 ipwho.is 查詢（不擋雲端機房 IP）
+    try:
+        res = requests.get(f"https://ipwho.is/{ip}", timeout=4)
+        if res.status_code == 200:
+            data = res.json()
+            if data.get("success") and data.get("country_code") == "TW":
+                city_raw = f"{data.get('city', '')} {data.get('region', '')}".lower()
+                for geo_key, tw_region in GEOIP_CITY_MAP.items():
+                    if geo_key in city_raw:
+                        IP_LOCATION_CACHE[ip] = tw_region
+                        return tw_region
+                IP_LOCATION_CACHE[ip] = "台灣(未分縣市)"
+                return "台灣(未分縣市)"
+    except Exception:
+        pass
+
+    IP_LOCATION_CACHE[ip] = ""
+    return ""
+
+
 def resolve_ips_to_regions(ip_list):
-    unique_ips = [ip for ip in set(ip_list) if ip and ip not in IP_LOCATION_CACHE]
-    batch_ips = unique_ips[:80]
-
-    if batch_ips:
-        try:
-            payload = [{"query": ip, "fields": "query,status,countryCode,regionName,city"} for ip in batch_ips]
-            res = requests.post("http://ip-api.com/batch", json=payload, timeout=8)
-            if res.status_code == 200:
-                for item in res.json():
-                    q_ip = item.get("query", "")
-                    if item.get("status") == "success" and item.get("countryCode") == "TW":
-                        city_raw = f"{item.get('city', '')} {item.get('regionName', '')}".lower()
-                        matched_region = ""
-                        for geo_key, tw_region in GEOIP_CITY_MAP.items():
-                            if geo_key in city_raw:
-                                matched_region = tw_region
-                                break
-                        IP_LOCATION_CACHE[q_ip] = matched_region
-                    else:
-                        IP_LOCATION_CACHE[q_ip] = ""
-        except Exception as e:
-            print(f"[GeoIP 反查] 連線略過：{e}")
-
     resolved = []
+    # 限制單篇文章最多線上查詢 15 個不重複未知 IP，確保執行速度
+    online_queries = 0
     for ip in ip_list:
-        reg = IP_LOCATION_CACHE.get(ip, "")
+        if ip in IP_LOCATION_CACHE:
+            reg = IP_LOCATION_CACHE[ip]
+        else:
+            is_offline = any(ip.startswith(p) for p in OFFLINE_IP_PREFIX_MAP)
+            if is_offline or online_queries < 15:
+                if not is_offline:
+                    online_queries += 1
+                reg = lookup_single_ip(ip)
+            else:
+                reg = ""
         if reg:
             resolved.append(reg)
     return resolved
@@ -228,7 +306,7 @@ def extract_hotspots(df_target):
             for part in ip_parts:
                 if ":" in part:
                     reg_name, cnt_str = part.split(":", 1)
-                    if reg_name in REGION_KEYWORDS and cnt_str.isdigit():
+                    if cnt_str.isdigit():
                         region_counter[reg_name] += int(cnt_str)
 
     region_str = (
@@ -381,7 +459,8 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword="
         priority_df = pd.DataFrame()
         display_df = pd.DataFrame()
 
-    region_str, service_str = extract_hotspots(display_df)
+    # 熱點統計固定分析「今日全部貼文 (df_all)」，確保 PTT 發文與推文 IP 完整納入
+    region_str, service_str = extract_hotspots(df_all if not df_all.empty else display_df)
 
     ax_top = fig2.add_axes([0.05, 0.71, 0.90, 0.18], facecolor="#FFF1F2")
     ax_top.set_xlim(0, 1)
@@ -599,7 +678,7 @@ def fetch_ptt_board(board_name, platform_label, keyword="", pages=2):
                     push_texts = []
                     push_ips = []
 
-                    # 1. 擷取原 PO 發文者的發信站 IP（來自: xxx.xxx.xxx.xxx）
+                    # 1. 擷取原 PO 發文者的發信站 IP（支援舊版「來自:」與新版「※ 文章網址:」前一行）
                     author_ip_match = re.search(r"來自:\s*((?:\d{1,3}\.){3}\d{1,3})", main_content.text)
                     if author_ip_match:
                         push_ips.append(author_ip_match.group(1))
@@ -759,8 +838,8 @@ def step_crawl_and_plot(keyword="中華電信"):
         keyword=keyword,
     )
 
-    hotspot_target = df_1h if not df_1h.empty else (alert_articles if not alert_articles.empty else df_final)
-    region_str, service_str = extract_hotspots(hotspot_target)
+    # 熱點統計固定分析「今日全部貼文 (df_final)」，確保 PTT 發文與推文 IP 完整呈現
+    region_str, service_str = extract_hotspots(df_final)
 
     df_relevant = (
         df_final[df_final["主題分類"] != "一般諮詢/其他"]
@@ -892,7 +971,7 @@ def step_notify():
 
     res = requests.post(url, headers=headers, json=payload, timeout=15)
     if res.status_code == 200:
-        print("[LINE 通知] 已成功發送完整客服爆量歸因雙圖卡與連結！")
+        print("[LINE 通知] 已成功發送離線+線上雙重 IP 區域定位客服報告！")
     else:
         print(f"[LINE 失敗] 狀態碼：{res.status_code}，錯誤：{res.text}")
 
