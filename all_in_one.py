@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import json
 import os
+import re
 import sys
 import textwrap
 import time
@@ -66,23 +67,46 @@ CATEGORY_KEYWORDS = {
     ],
 }
 
-# 過濾 Mobile01 市集買賣、3C 配件開箱等無關雜訊
 NOISE_KEYWORDS = [
     "現貨", "配件齊全", "二手", "自售", "出售", "快充", "保護貼", "手機殼",
     "充電頭", "行動電源", "徵求", "開箱", "評測", "代購", "團購",
 ]
 
+# 擴充生活圈、工業區、Dcard 大學簡稱與地標字典
 REGION_KEYWORDS = {
-    "台北/新北": ["台北", "臺北", "新北", "雙北", "板橋", "三重", "中和", "永和", "新莊", "新店", "淡水", "汐止", "內湖", "信義", "大安", "士林", "北投", "天母", "林口"],
-    "桃園": ["桃園", "中壢", "平鎮", "八德", "蘆竹", "龜山", "楊梅", "龍潭"],
-    "新竹/苗栗": ["新竹", "竹北", "竹科", "苗栗", "頭份", "竹南"],
-    "台中": ["台中", "臺中", "西屯", "北屯", "南屯", "豐原", "大里", "太平", "沙鹿"],
-    "彰化/南投": ["彰化", "員林", "南投", "草屯", "埔里"],
-    "雲林/嘉義": ["雲林", "斗六", "虎尾", "嘉義", "民雄"],
-    "台南": ["台南", "臺南", "永康", "安南", "東區", "善化", "新營", "安平", "南科"],
-    "高雄": ["高雄", "左營", "三民", "鳳山", "鼓山", "楠梓", "前鎮", "苓雅", "小港", "岡山", "仁武"],
-    "屏東": ["屏東", "潮州", "東港", "恆春"],
-    "宜花東/離島": ["宜蘭", "羅東", "花蓮", "台東", "臺東", "澎湖", "金門", "馬祖"],
+    "台北/新北": ["台北", "臺北", "新北", "雙北", "板橋", "三重", "中和", "永和", "新莊", "新店", "淡水", "汐止", "內湖", "信義", "大安", "士林", "北投", "天母", "林口", "北車", "西門", "內科", "南軟", "台大", "政大", "師大", "輔大", "淡江"],
+    "桃園": ["桃園", "中壢", "平鎮", "八德", "蘆竹", "龜山", "楊梅", "龍潭", "青埔", "中央大學", "中原"],
+    "新竹/苗栗": ["新竹", "竹北", "竹科", "苗栗", "頭份", "竹南", "清大", "交大", "陽明交大"],
+    "台中": ["台中", "臺中", "西屯", "北屯", "南屯", "豐原", "大里", "太平", "沙鹿", "中科", "七期", "逢甲", "一中", "東海", "中興"],
+    "彰化/南投": ["彰化", "員林", "南投", "草屯", "埔里", "彰師大"],
+    "雲林/嘉義": ["雲林", "斗六", "虎尾", "嘉義", "民雄", "中正大學", "虎科"],
+    "台南": ["台南", "臺南", "永康", "安南", "東區", "善化", "新營", "安平", "南科", "成大", "南臺"],
+    "高雄": ["高雄", "左營", "三民", "鳳山", "鼓山", "楠梓", "前鎮", "苓雅", "小港", "岡山", "仁武", "美術館", "巨蛋", "亞灣", "駁二", "中山大學", "高醫", "高科"],
+    "屏東": ["屏東", "潮州", "東港", "恆春", "屏科"],
+    "宜花東/離島": ["宜蘭", "羅東", "花蓮", "台東", "臺東", "澎湖", "金門", "馬祖", "東華"],
+}
+
+# GeoIP 英文城市名稱對應台灣縣市
+GEOIP_CITY_MAP = {
+    "taipei": "台北/新北",
+    "new taipei": "台北/新北",
+    "keelung": "台北/新北",
+    "taoyuan": "桃園",
+    "hsinchu": "新竹/苗栗",
+    "miaoli": "新竹/苗栗",
+    "taichung": "台中",
+    "changhua": "彰化/南投",
+    "nantou": "彰化/南投",
+    "yunlin": "雲林/嘉義",
+    "chiayi": "雲林/嘉義",
+    "tainan": "台南",
+    "kaohsiung": "高雄",
+    "pingtung": "屏東",
+    "yilan": "宜花東/離島",
+    "hualien": "宜花東/離島",
+    "taitung": "宜花東/離島",
+    "penghu": "宜花東/離島",
+    "kinmen": "宜花東/離島",
 }
 
 SERVICE_KEYWORDS = {
@@ -91,6 +115,43 @@ SERVICE_KEYWORDS = {
     "MOD/Hami影音": ["mod", "hami", "hamivideo", "機上盒", "愛爾達", "轉播"],
     "國際海纜/連外": ["海纜", "連外", "國外網站", "延遲", "ping", "遊戲", "海底電纜"],
 }
+
+# 全域 IP 反查快取，避免重複查詢相同 IP
+IP_LOCATION_CACHE = {}
+
+
+def resolve_ips_to_regions(ip_list):
+    """透過 ip-api.com 批次將 PTT 推文 IP 轉換為台灣縣市名稱"""
+    unique_ips = [ip for ip in set(ip_list) if ip and ip not in IP_LOCATION_CACHE]
+    # 單次最多查詢 80 個不重複 IP，確保速度與 API 額度安全
+    batch_ips = unique_ips[:80]
+
+    if batch_ips:
+        try:
+            payload = [{"query": ip, "fields": "query,status,countryCode,regionName,city"} for ip in batch_ips]
+            res = requests.post("http://ip-api.com/batch", json=payload, timeout=8)
+            if res.status_code == 200:
+                for item in res.json():
+                    q_ip = item.get("query", "")
+                    if item.get("status") == "success" and item.get("countryCode") == "TW":
+                        city_raw = f"{item.get('city', '')} {item.get('regionName', '')}".lower()
+                        matched_region = ""
+                        for geo_key, tw_region in GEOIP_CITY_MAP.items():
+                            if geo_key in city_raw:
+                                matched_region = tw_region
+                                break
+                        IP_LOCATION_CACHE[q_ip] = matched_region
+                    else:
+                        IP_LOCATION_CACHE[q_ip] = ""
+        except Exception as e:
+            print(f"[GeoIP 反查] 連線略過：{e}")
+
+    resolved = []
+    for ip in ip_list:
+        reg = IP_LOCATION_CACHE.get(ip, "")
+        if reg:
+            resolved.append(reg)
+    return resolved
 
 
 def get_tw_now():
@@ -143,6 +204,7 @@ def configure_chinese_font():
 
 
 def extract_hotspots(df_target):
+    """同時結合「貼文/推文文字地點」與「PTT 推文 IP 反查縣市」計算受災熱點"""
     region_counter = Counter()
     service_counter = Counter()
 
@@ -153,6 +215,7 @@ def extract_hotspots(df_target):
             summary = ""
         text = f"{title} {summary}".lower()
 
+        # 1. 從文字關鍵字萃取地點與業務
         for region, kws in REGION_KEYWORDS.items():
             hits = sum(text.count(kw.lower()) for kw in kws)
             if hits > 0:
@@ -162,6 +225,16 @@ def extract_hotspots(df_target):
             hits = sum(text.count(kw.lower()) for kw in kws)
             if hits > 0:
                 service_counter[service] += hits
+
+        # 2. 從 PTT 推文 IP 反查結果累加地點（格式：【IP定位】高雄:3、台南:1）
+        ip_match = re.search(r"【IP定位】([^\n]+)", summary)
+        if ip_match:
+            ip_parts = ip_match.group(1).split("、")
+            for part in ip_parts:
+                if ":" in part:
+                    reg_name, cnt_str = part.split(":", 1)
+                    if reg_name in REGION_KEYWORDS and cnt_str.isdigit():
+                        region_counter[reg_name] += int(cnt_str)
 
     region_str = (
         "、".join([f"{k}({v}次)" for k, v in region_counter.most_common(3)])
@@ -324,7 +397,7 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword="
         spine.set_edgecolor("#FCA5A5")
         spine.set_linewidth(1.5)
 
-    region_wrapped = textwrap.shorten(f"📍 受災地區熱點（含推文）： {region_str}", width=44, placeholder="...")
+    region_wrapped = textwrap.shorten(f"📍 受災地區熱點（含推文IP）： {region_str}", width=44, placeholder="...")
     service_wrapped = textwrap.shorten(f"📡 影響業務類別（含推文）： {service_str}", width=44, placeholder="...")
 
     ax_top.text(0.03, 0.70, region_wrapped, fontsize=12.5, fontweight="bold", color="#991B1B", va="center")
@@ -444,7 +517,6 @@ def fetch_google_rss(query, platform_label, max_results=20):
         for item in items[:max_results]:
             title = item.title.text.strip() if item.title else ""
 
-            # 排除買賣文、快充配件等無關雜訊
             if any(noise in title for noise in NOISE_KEYWORDS):
                 continue
 
@@ -480,6 +552,7 @@ def fetch_google_rss(query, platform_label, max_results=20):
 
 
 def fetch_ptt_board(board_name, platform_label, keyword="", pages=2):
+    """直抓 PTT 看板並透過推文 IP 反查推文者所在縣市"""
     base_url = "https://www.ptt.cc"
     if keyword:
         encoded_kw = urllib.parse.quote(keyword)
@@ -526,10 +599,25 @@ def fetch_ptt_board(board_name, platform_label, keyword="", pages=2):
                         continue
 
                     push_texts = []
+                    push_ips = []
                     for push_div in main_content.find_all("div", class_="push")[-50:]:
                         p_content = push_div.find("span", class_="push-content")
                         if p_content:
                             push_texts.append(p_content.text.lstrip(": ").strip())
+
+                        # 擷取推文者 IP 位址（例如：114.35.120.88 11/30 14:20）
+                        p_ipdt = push_div.find("span", class_="push-ipdatetime")
+                        if p_ipdt:
+                            ip_found = re.search(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", p_ipdt.text)
+                            if ip_found:
+                                push_ips.append(ip_found.group(0))
+
+                    # 將推文 IP 批次反查轉換為縣市統計
+                    resolved_regions = resolve_ips_to_regions(push_ips)
+                    ip_summary = ""
+                    if resolved_regions:
+                        reg_counts = Counter(resolved_regions)
+                        ip_summary = "、".join([f"{k}:{v}" for k, v in reg_counts.most_common(4)])
 
                     for tag in main_content.find_all(
                         "div", class_=["article-metaline", "article-metaline-right", "push"]
@@ -543,7 +631,11 @@ def fetch_ptt_board(board_name, platform_label, keyword="", pages=2):
                         else raw_text
                     )
                     pushes_joined = " | ".join(push_texts)
-                    combined_text = f"{body_text}\n【推文回報】{pushes_joined}" if pushes_joined else body_text
+                    combined_text = body_text
+                    if ip_summary:
+                        combined_text += f"\n【IP定位】{ip_summary}"
+                    if pushes_joined:
+                        combined_text += f"\n【推文回報】{pushes_joined}"
 
                 category = classify_article(title, combined_text)
 
@@ -555,7 +647,7 @@ def fetch_ptt_board(board_name, platform_label, keyword="", pages=2):
                     "文章標題": title,
                     "發布時間": pub_time,
                     "文章連結": link,
-                    "內文摘要": combined_text[:800],
+                    "內文摘要": combined_text[:900],
                 })
                 time.sleep(0.4)
 
@@ -735,7 +827,7 @@ def step_notify():
             "🚨 【客服進線爆量原因速報】",
             f"偵測到 {len(alerts)} 篇「{keyword}」異常/斷網/塞車最新討論！",
             f"⚡ 近 1 小時新動態：{last_1h_count} 篇",
-            f"📍 地區熱點（含推文）：{region_str}",
+            f"📍 地區熱點（含推文IP）：{region_str}",
             f"📡 影響業務（含推文）：{service_str}",
             f"🕒 查詢時間：{now_str}",
             "━━━━━━━━━━━━━━",
@@ -750,7 +842,7 @@ def step_notify():
         lines = [
             f"📊 【{keyword} 客服輿情即時快報】",
             f"⚡ 近 1 小時新動態：{last_1h_count} 篇｜今日累積：{total_count} 篇",
-            f"📍 地區熱點：{region_str}",
+            f"📍 地區熱點（含推文IP）：{region_str}",
             f"📡 業務熱點：{service_str}",
             f"🕒 查詢時間：{now_str}（目前無新增重大斷網告警）",
         ]
@@ -793,7 +885,7 @@ def step_notify():
 
     res = requests.post(url, headers=headers, json=payload, timeout=15)
     if res.status_code == 200:
-        print("[LINE 通知] 已成功發送過濾後的客服歸因雙圖卡與連結！")
+        print("[LINE 通知] 已成功發送含 IP 區域定位的客服歸因報告！")
     else:
         print(f"[LINE 失敗] 狀態碼：{res.status_code}，錯誤：{res.text}")
 
