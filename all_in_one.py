@@ -42,7 +42,7 @@ ALERT_CARD_IMG = os.path.join(BASE_DIR, "alert_card.png")
 STATE_FILE = os.path.join(BASE_DIR, "last_run_state.json")
 
 # ==========================================
-# 2. 客服進線爆量 4 大原因分類字典
+# 2. 客服進線爆量 4 大原因分類字典 & 雜訊黑名單
 # ==========================================
 CATEGORY_KEYWORDS = {
     "區域/骨幹斷網": [
@@ -65,6 +65,12 @@ CATEGORY_KEYWORDS = {
         "雙11", "門市排隊", "解約",
     ],
 }
+
+# 過濾 Mobile01 市集買賣、3C 配件開箱等無關雜訊
+NOISE_KEYWORDS = [
+    "現貨", "配件齊全", "二手", "自售", "出售", "快充", "保護貼", "手機殼",
+    "充電頭", "行動電源", "徵求", "開箱", "評測", "代購", "團購",
+]
 
 REGION_KEYWORDS = {
     "台北/新北": ["台北", "臺北", "新北", "雙北", "板橋", "三重", "中和", "永和", "新莊", "新店", "淡水", "汐止", "內湖", "信義", "大安", "士林", "北投", "天母", "林口"],
@@ -181,9 +187,6 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword="
     now_str = now_dt.strftime("%Y-%m-%d %H:%M")
     today_date_str = now_dt.strftime("%Y-%m-%d")
 
-    # =================================================================
-    # 圖卡 1：dashboard.png（今日客服進線原因分布 ＋ 近 24 小時趨勢）
-    # =================================================================
     fig1 = plt.figure(figsize=(12, 6.8), dpi=160, facecolor=bg_color)
     fig1.suptitle(
         f"{title_prefix}【{keyword}】客服爆量歸因戰情室（圖 1/2）",
@@ -293,9 +296,6 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword="
     plt.savefig(DASHBOARD_IMG, bbox_inches="tight", facecolor=fig1.get_facecolor())
     plt.close(fig1)
 
-    # =================================================================
-    # 圖卡 2：alert_card.png（受災地區/業務熱點 ＋ 最新 5 則異常時間軸）
-    # =================================================================
     fig2 = plt.figure(figsize=(11, 7.6), dpi=160, facecolor=bg_color)
     fig2.suptitle(
         f"🚨 【{keyword}】進線異常熱點與即時時間軸（圖 2/2）",
@@ -444,6 +444,10 @@ def fetch_google_rss(query, platform_label, max_results=20):
         for item in items[:max_results]:
             title = item.title.text.strip() if item.title else ""
 
+            # 排除買賣文、快充配件等無關雜訊
+            if any(noise in title for noise in NOISE_KEYWORDS):
+                continue
+
             link = ""
             if item.link and item.link.text and item.link.text.strip():
                 link = item.link.text.strip()
@@ -579,14 +583,13 @@ def step_crawl_and_plot(keyword="中華電信"):
     new_data.extend(fetch_ptt_board("Broad_Band", "PTT 光世代固網", keyword="", pages=1))
     new_data.extend(fetch_ptt_board("MOD", "PTT MOD影視", keyword="", pages=1))
 
-    # 方式一：新聞媒體只抓帶有異常、障礙、帳務等字眼的報導，過濾掉一般財經/行銷新聞
     news_query = f"{keyword} (斷線 OR 故障 OR 異常 OR 塞車 OR 訊號 OR 系統 OR 帳單 OR 簡訊)"
     new_data.extend(fetch_google_rss(news_query, "新聞媒體", max_results=20))
 
     social_targets = [
-        ("Dcard", f"{keyword} site:dcard.tw"),
-        ("Threads", f"{keyword} site:threads.net"),
-        ("Mobile01", f"{keyword} site:mobile01.com"),
+        ("Dcard", f"{keyword} -自售 -二手 site:dcard.tw"),
+        ("Threads", f"{keyword} -自售 -二手 site:threads.net"),
+        ("Mobile01", f"{keyword} (斷線 OR 故障 OR 異常 OR 訊號 OR 資費 OR 光世代) -現貨 -自售 -二手 site:mobile01.com"),
     ]
     for platform_name, search_query in social_targets:
         new_data.extend(fetch_google_rss(search_query, platform_name, max_results=15))
@@ -660,7 +663,6 @@ def step_crawl_and_plot(keyword="中華電信"):
     hotspot_target = df_1h if not df_1h.empty else (alert_articles if not alert_articles.empty else df_final)
     region_str, service_str = extract_hotspots(hotspot_target)
 
-    # 方式二：限制 LINE 清單只保留與「4 大進線原因」相關的貼文，排除「一般諮詢/其他」
     df_relevant = (
         df_final[df_final["主題分類"] != "一般諮詢/其他"]
         if not df_final.empty
