@@ -43,36 +43,38 @@ ALERT_CARD_IMG = os.path.join(BASE_DIR, "alert_card.png")
 STATE_FILE = os.path.join(BASE_DIR, "last_run_state.json")
 
 # ==========================================
-# 2. 客服進線爆量 4 大原因分類字典 & 雜訊黑名單
+# 2. 客服進線爆量 4 大原因分類字典 & 嚴格過濾器
 # ==========================================
+MUST_CONTAIN_KEYWORDS = ["中華電信", "中華電", "hinet", "光世代", "mod", "hami"]
+
 CATEGORY_KEYWORDS = {
     "區域/骨幹斷網": [
         "斷線", "斷網", "沒訊號", "無訊號", "網速慢", "很慢", "變慢", "卡頓",
         "連不上", "故障", "當機", "基地台", "收訊差", "ping高", "不穩", "瞬斷",
         "障礙", "亮紅燈", "紅燈", "沒網路", "無網路", "掛掉", "癱瘓", "海纜",
-        "連外", "dns", "中華炸了", "中華掛了", "無法撥出", "轉圈圈",
+        "連外", "dns", "中華炸了", "中華掛了", "無法撥出", "轉圈圈", "全掛",
     ],
     "帳務/簡訊/App異常": [
-        "帳單", "扣款", "多收", "退費", "簡訊", "otp", "驗證碼", "收不到",
-        "app", "進不去", "登入失敗", "系統維護", "繳費", "電子帳單", "客服打不通",
+        "帳單異常", "多扣", "重複扣款", "退費", "收不到簡訊", "簡訊收不到",
+        "收不到驗證碼", "otp", "驗證碼", "app進不去", "app閃退", "登入失敗",
+        "無法登入", "系統維護", "客服打不通", "系統異常", "被盜刷", "小額付款異常",
     ],
     "轉播/活動塞車": [
-        "轉播", "愛爾達", "hami", "hamivideo", "mod", "機上盒", "搶票",
-        "序號", "兌換", "黑畫面", "lag", "延遲", "中華隊", "賽事",
+        "轉播卡頓", "黑畫面", "無法觀看", "登不進去", "搶票塞車", "序號無法兌換",
+        "lag", "延遲", "轉播斷線", "看不了",
     ],
     "資費/續約/攜碼潮": [
-        "資費", "方案", "優惠", "吃到飽", "499", "599", "699", "999", "1399",
-        "攜碼", "np", "續約", "新辦", "違約金", "月租", "退傭", "限速",
-        "雙11", "門市排隊", "解約",
+        "499", "599", "699", "999", "1399", "攜碼", "np", "違約金",
+        "退傭", "限速", "雙11", "門市排隊", "解約", "資費爭議",
     ],
 }
 
 NOISE_KEYWORDS = [
     "現貨", "配件齊全", "二手", "自售", "出售", "快充", "保護貼", "手機殼",
     "充電頭", "行動電源", "徵求", "開箱", "評測", "代購", "團購",
+    "回饋", "懶人包", "點數", "年終", "抽獎", "開賣", "預購", "徵 ", "合購", "共享",
 ]
 
-# 擴充生活圈、工業區、Dcard 大學簡稱與地標字典
 REGION_KEYWORDS = {
     "台北/新北": ["台北", "臺北", "新北", "雙北", "板橋", "三重", "中和", "永和", "新莊", "新店", "淡水", "汐止", "內湖", "信義", "大安", "士林", "北投", "天母", "林口", "北車", "西門", "內科", "南軟", "台大", "政大", "師大", "輔大", "淡江"],
     "桃園": ["桃園", "中壢", "平鎮", "八德", "蘆竹", "龜山", "楊梅", "龍潭", "青埔", "中央大學", "中原"],
@@ -86,7 +88,6 @@ REGION_KEYWORDS = {
     "宜花東/離島": ["宜蘭", "羅東", "花蓮", "台東", "臺東", "澎湖", "金門", "馬祖", "東華"],
 }
 
-# GeoIP 英文城市名稱對應台灣縣市
 GEOIP_CITY_MAP = {
     "taipei": "台北/新北",
     "new taipei": "台北/新北",
@@ -116,14 +117,11 @@ SERVICE_KEYWORDS = {
     "國際海纜/連外": ["海纜", "連外", "國外網站", "延遲", "ping", "遊戲", "海底電纜"],
 }
 
-# 全域 IP 反查快取，避免重複查詢相同 IP
 IP_LOCATION_CACHE = {}
 
 
 def resolve_ips_to_regions(ip_list):
-    """透過 ip-api.com 批次將 PTT 推文 IP 轉換為台灣縣市名稱"""
     unique_ips = [ip for ip in set(ip_list) if ip and ip not in IP_LOCATION_CACHE]
-    # 單次最多查詢 80 個不重複 IP，確保速度與 API 額度安全
     batch_ips = unique_ips[:80]
 
     if batch_ips:
@@ -204,7 +202,6 @@ def configure_chinese_font():
 
 
 def extract_hotspots(df_target):
-    """同時結合「貼文/推文文字地點」與「PTT 推文 IP 反查縣市」計算受災熱點"""
     region_counter = Counter()
     service_counter = Counter()
 
@@ -215,7 +212,6 @@ def extract_hotspots(df_target):
             summary = ""
         text = f"{title} {summary}".lower()
 
-        # 1. 從文字關鍵字萃取地點與業務
         for region, kws in REGION_KEYWORDS.items():
             hits = sum(text.count(kw.lower()) for kw in kws)
             if hits > 0:
@@ -226,7 +222,6 @@ def extract_hotspots(df_target):
             if hits > 0:
                 service_counter[service] += hits
 
-        # 2. 從 PTT 推文 IP 反查結果累加地點（格式：【IP定位】高雄:3、台南:1）
         ip_match = re.search(r"【IP定位】([^\n]+)", summary)
         if ip_match:
             ip_parts = ip_match.group(1).split("、")
@@ -397,7 +392,7 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword="
         spine.set_edgecolor("#FCA5A5")
         spine.set_linewidth(1.5)
 
-    region_wrapped = textwrap.shorten(f"📍 受災地區熱點（含推文IP）： {region_str}", width=44, placeholder="...")
+    region_wrapped = textwrap.shorten(f"📍 受災地區熱點（含發文/推文IP）： {region_str}", width=44, placeholder="...")
     service_wrapped = textwrap.shorten(f"📡 影響業務類別（含推文）： {service_str}", width=44, placeholder="...")
 
     ax_top.text(0.03, 0.70, region_wrapped, fontsize=12.5, fontweight="bold", color="#991B1B", va="center")
@@ -516,8 +511,12 @@ def fetch_google_rss(query, platform_label, max_results=20):
 
         for item in items[:max_results]:
             title = item.title.text.strip() if item.title else ""
+            title_lower = title.lower()
 
-            if any(noise in title for noise in NOISE_KEYWORDS):
+            if not any(kw in title_lower for kw in MUST_CONTAIN_KEYWORDS):
+                continue
+
+            if any(noise in title_lower for noise in NOISE_KEYWORDS):
                 continue
 
             link = ""
@@ -552,7 +551,6 @@ def fetch_google_rss(query, platform_label, max_results=20):
 
 
 def fetch_ptt_board(board_name, platform_label, keyword="", pages=2):
-    """直抓 PTT 看板並透過推文 IP 反查推文者所在縣市"""
     base_url = "https://www.ptt.cc"
     if keyword:
         encoded_kw = urllib.parse.quote(keyword)
@@ -600,19 +598,24 @@ def fetch_ptt_board(board_name, platform_label, keyword="", pages=2):
 
                     push_texts = []
                     push_ips = []
+
+                    # 1. 擷取原 PO 發文者的發信站 IP（來自: xxx.xxx.xxx.xxx）
+                    author_ip_match = re.search(r"來自:\s*((?:\d{1,3}\.){3}\d{1,3})", main_content.text)
+                    if author_ip_match:
+                        push_ips.append(author_ip_match.group(1))
+
+                    # 2. 擷取底下最新 50 則推文者的文字與 IP
                     for push_div in main_content.find_all("div", class_="push")[-50:]:
                         p_content = push_div.find("span", class_="push-content")
                         if p_content:
                             push_texts.append(p_content.text.lstrip(": ").strip())
 
-                        # 擷取推文者 IP 位址（例如：114.35.120.88 11/30 14:20）
                         p_ipdt = push_div.find("span", class_="push-ipdatetime")
                         if p_ipdt:
                             ip_found = re.search(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", p_ipdt.text)
                             if ip_found:
                                 push_ips.append(ip_found.group(0))
 
-                    # 將推文 IP 批次反查轉換為縣市統計
                     resolved_regions = resolve_ips_to_regions(push_ips)
                     ip_summary = ""
                     if resolved_regions:
@@ -675,16 +678,16 @@ def step_crawl_and_plot(keyword="中華電信"):
     new_data.extend(fetch_ptt_board("Broad_Band", "PTT 光世代固網", keyword="", pages=1))
     new_data.extend(fetch_ptt_board("MOD", "PTT MOD影視", keyword="", pages=1))
 
-    news_query = f"{keyword} (斷線 OR 故障 OR 異常 OR 塞車 OR 訊號 OR 系統 OR 帳單 OR 簡訊)"
+    news_query = f"{keyword} (斷線 OR 故障 OR 異常 OR 塞車 OR 訊號 OR 系統)"
     new_data.extend(fetch_google_rss(news_query, "新聞媒體", max_results=20))
 
     social_targets = [
-        ("Dcard", f"{keyword} -自售 -二手 site:dcard.tw"),
-        ("Threads", f"{keyword} -自售 -二手 site:threads.net"),
-        ("Mobile01", f"{keyword} (斷線 OR 故障 OR 異常 OR 訊號 OR 資費 OR 光世代) -現貨 -自售 -二手 site:mobile01.com"),
+        ("Dcard", f"{keyword} site:dcard.tw"),
+        ("Threads", f"{keyword} site:threads.net"),
+        ("Mobile01", f"{keyword} site:mobile01.com"),
     ]
     for platform_name, search_query in social_targets:
-        new_data.extend(fetch_google_rss(search_query, platform_name, max_results=15))
+        new_data.extend(fetch_google_rss(search_query, platform_name, max_results=20))
         time.sleep(0.8)
 
     column_order = [
@@ -704,12 +707,16 @@ def step_crawl_and_plot(keyword="中華電信"):
         try:
             df_old = pd.read_csv(OUTPUT_FILE, encoding="utf-8-sig")
             if not df_old.empty and "抓取時間" in df_old.columns:
-                df_old_today = df_old[df_old["抓取時間"].astype(str).str.startswith(today_prefix)]
+                valid_cats = "區域/骨幹斷網|帳務/簡訊/App異常|轉播/活動塞車|資費/續約/攜碼潮|一般諮詢/其他"
+                df_old_today = df_old[
+                    df_old["抓取時間"].astype(str).str.startswith(today_prefix)
+                    & df_old["主題分類"].astype(str).str.contains(valid_cats, na=False)
+                ]
                 if not df_old_today.empty:
                     use_old_data = True
                     df_old = df_old_today
                 else:
-                    print(f"[每日重置] 偵測到已跨過 00:00（今日為 {today_prefix}），自動清空昨日資料！")
+                    print(f"[每日重置] 自動清空過期或舊版格式資料，建立全新今日戰情！")
         except Exception as e:
             print(f"[每日重置] 讀取舊檔異常，直接建立今日新檔：{e}")
 
@@ -827,7 +834,7 @@ def step_notify():
             "🚨 【客服進線爆量原因速報】",
             f"偵測到 {len(alerts)} 篇「{keyword}」異常/斷網/塞車最新討論！",
             f"⚡ 近 1 小時新動態：{last_1h_count} 篇",
-            f"📍 地區熱點（含推文IP）：{region_str}",
+            f"📍 地區熱點（含發文/推文IP）：{region_str}",
             f"📡 影響業務（含推文）：{service_str}",
             f"🕒 查詢時間：{now_str}",
             "━━━━━━━━━━━━━━",
@@ -842,7 +849,7 @@ def step_notify():
         lines = [
             f"📊 【{keyword} 客服輿情即時快報】",
             f"⚡ 近 1 小時新動態：{last_1h_count} 篇｜今日累積：{total_count} 篇",
-            f"📍 地區熱點（含推文IP）：{region_str}",
+            f"📍 地區熱點（含發文/推文IP）：{region_str}",
             f"📡 業務熱點：{service_str}",
             f"🕒 查詢時間：{now_str}（目前無新增重大斷網告警）",
         ]
@@ -885,7 +892,7 @@ def step_notify():
 
     res = requests.post(url, headers=headers, json=payload, timeout=15)
     if res.status_code == 200:
-        print("[LINE 通知] 已成功發送含 IP 區域定位的客服歸因報告！")
+        print("[LINE 通知] 已成功發送完整客服爆量歸因雙圖卡與連結！")
     else:
         print(f"[LINE 失敗] 狀態碼：{res.status_code}，錯誤：{res.text}")
 
