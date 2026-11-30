@@ -37,22 +37,66 @@ HEADERS = {
 }
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-OUTPUT_FILE = os.path.join(BASE_DIR, "cht_all_platforms.csv")
-DASHBOARD_IMG = os.path.join(BASE_DIR, "dashboard.png")
-ALERT_CARD_IMG = os.path.join(BASE_DIR, "alert_card.png")
-STATE_FILE = os.path.join(BASE_DIR, "last_run_state.json")
 
 # ==========================================
-# 2. 客服進線爆量 4 大原因分類字典 & 嚴格過濾器
+# 2. 雙專案獨立設定（中華電信 vs 5G SA / SUCI）
 # ==========================================
-MUST_CONTAIN_KEYWORDS = ["中華電信", "中華電", "hinet", "光世代", "mod", "hami"]
+PROFILES = [
+    {
+        "id": "cht",
+        "name": "中華電信",
+        "csv_file": os.path.join(BASE_DIR, "cht_all_platforms.csv"),
+        "dash_img": "dashboard.png",
+        "alert_img": "alert_card.png",
+        "state_file": os.path.join(BASE_DIR, "last_run_state_cht.json"),
+        "must_contain": ["中華電信", "中華電", "hinet", "光世代", "mod", "hami"],
+        "ptt_targets": [
+            ("MobileComm", "PTT 行動通訊", "中華電信", 2, False),
+            ("Broad_Band", "PTT 光世代固網", "", 1, False),
+            ("MOD", "PTT MOD影視", "", 1, False),
+        ],
+        "news_query": "中華電信 (斷線 OR 故障 OR 異常 OR 塞車 OR 訊號 OR 系統)",
+        "social_targets": [
+            ("Dcard", "中華電信 site:dcard.tw"),
+            ("Threads", "中華電信 site:threads.net"),
+            ("Mobile01", "中華電信 site:mobile01.com"),
+        ],
+    },
+    {
+        "id": "5gsa",
+        "name": "5G SA",
+        "csv_file": os.path.join(BASE_DIR, "5gsa_all_platforms.csv"),
+        "dash_img": "dashboard_5gsa.png",
+        "alert_img": "alert_card_5gsa.png",
+        "state_file": os.path.join(BASE_DIR, "last_run_state_5gsa.json"),
+        "must_contain": [
+            "5g sa", "5gsa", "獨立組網", "vonr", "sa網路", "sa 網路", "sa訊號",
+            "5g suci", "5g suci卡", "suci卡", "suci",
+        ],
+        "ptt_targets": [
+            # 同步直抓 SA 與 SUCI，並開啟嚴格過濾避免抓到無關文
+            ("MobileComm", "PTT 行動通訊", "SA", 2, True),
+            ("MobileComm", "PTT 行動通訊", "SUCI", 2, True),
+        ],
+        "news_query": '("5G SA" OR "5GSA" OR "獨立組網" OR "VoNR" OR "5G SUCI" OR "5G SUCI卡" OR "SUCI卡")',
+        "social_targets": [
+            ("Dcard", '("5G SA" OR "5GSA" OR "獨立組網" OR "VoNR" OR "5G SUCI" OR "5G SUCI卡" OR "SUCI卡") site:dcard.tw'),
+            ("Threads", '("5G SA" OR "5GSA" OR "獨立組網" OR "VoNR" OR "5G SUCI" OR "5G SUCI卡" OR "SUCI卡") site:threads.net'),
+            ("Mobile01", '("5G SA" OR "5GSA" OR "獨立組網" OR "VoNR" OR "5G SUCI" OR "5G SUCI卡" OR "SUCI卡") site:mobile01.com'),
+        ],
+    },
+]
 
+# ==========================================
+# 3. 客服進線爆量 4 大原因分類字典 & 過濾器
+# ==========================================
 CATEGORY_KEYWORDS = {
     "區域/骨幹斷網": [
         "斷線", "斷網", "沒訊號", "無訊號", "網速慢", "很慢", "變慢", "卡頓",
         "連不上", "故障", "當機", "基地台", "收訊差", "ping高", "不穩", "瞬斷",
         "障礙", "亮紅燈", "紅燈", "沒網路", "無網路", "掛掉", "癱瘓", "海纜",
         "連外", "dns", "中華炸了", "中華掛了", "無法撥出", "轉圈圈", "全掛",
+        "切不過去", "抓不到", "降回4g", "掉回4g", "無法開啟",
     ],
     "帳務/簡訊/App異常": [
         "帳單異常", "多扣", "重複扣款", "退費", "收不到簡訊", "簡訊收不到",
@@ -65,7 +109,7 @@ CATEGORY_KEYWORDS = {
     ],
     "資費/續約/攜碼潮": [
         "499", "599", "699", "999", "1399", "攜碼", "np", "違約金",
-        "退傭", "限速", "雙11", "門市排隊", "解約", "資費爭議",
+        "退傭", "限速", "雙11", "門市排隊", "解約", "資費爭議", "開通", "申請",
     ],
 }
 
@@ -110,7 +154,6 @@ GEOIP_CITY_MAP = {
     "kinmen": "宜花東/離島",
 }
 
-# 離線中華電信/台灣常見行動與固網 IP 前綴對照表（零延遲、永不被擋）
 OFFLINE_IP_PREFIX_MAP = {
     "111.71.": "行動網段(北區)",
     "223.136.": "行動網段(北區)",
@@ -168,6 +211,10 @@ OFFLINE_IP_PREFIX_MAP = {
 }
 
 SERVICE_KEYWORDS = {
+    "5G SA/SUCI/VoNR": [
+        "5g sa", "5gsa", "獨立組網", "vonr", "sa網路", "sa 網路",
+        "5g suci", "5g suci卡", "suci卡", "suci",
+    ],
     "光世代/固網": ["光世代", "固網", "寬頻", "小烏龜", "數據機", "wifi", "家裡網路", "家用", "光纖", "pppoe"],
     "行動網路(4G/5G)": ["行動", "5g", "4g", "手機網路", "門號", "基地台", "訊號", "volte", "漫遊", "無法撥出"],
     "MOD/Hami影音": ["mod", "hami", "hamivideo", "機上盒", "愛爾達", "轉播"],
@@ -178,19 +225,16 @@ IP_LOCATION_CACHE = {}
 
 
 def lookup_single_ip(ip):
-    """優先使用離線 HiNet 網段表秒查，未命中再呼叫 ipwho.is 備援查詢"""
     if not ip:
         return ""
     if ip in IP_LOCATION_CACHE:
         return IP_LOCATION_CACHE[ip]
 
-    # 1. 離線前綴快速比對
     for prefix, region in OFFLINE_IP_PREFIX_MAP.items():
         if ip.startswith(prefix):
             IP_LOCATION_CACHE[ip] = region
             return region
 
-    # 2. 線上 ipwho.is 查詢（不擋雲端機房 IP）
     try:
         res = requests.get(f"https://ipwho.is/{ip}", timeout=4)
         if res.status_code == 200:
@@ -212,7 +256,6 @@ def lookup_single_ip(ip):
 
 def resolve_ips_to_regions(ip_list):
     resolved = []
-    # 限制單篇文章最多線上查詢 15 個不重複未知 IP，確保執行速度
     online_queries = 0
     for ip in ip_list:
         if ip in IP_LOCATION_CACHE:
@@ -322,7 +365,7 @@ def extract_hotspots(df_target):
     return region_str, service_str
 
 
-def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword="中華電信"):
+def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword, dash_img_path, alert_img_path):
     configure_chinese_font()
 
     is_emergency = alert_count >= ALERT_THRESHOLD or last_1h_count >= 2
@@ -333,6 +376,7 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword="
     now_str = now_dt.strftime("%Y-%m-%d %H:%M")
     today_date_str = now_dt.strftime("%Y-%m-%d")
 
+    # 圖卡 1：數據總覽
     fig1 = plt.figure(figsize=(12, 6.8), dpi=160, facecolor=bg_color)
     fig1.suptitle(
         f"{title_prefix}【{keyword}】客服爆量歸因戰情室（圖 1/2）",
@@ -366,7 +410,7 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword="
     )
 
     if df_all.empty:
-        fig1.text(0.5, 0.45, "今日 00:00 至今尚無符合條件之異常貼文", ha="center", fontsize=14, color="#94A3B8")
+        fig1.text(0.5, 0.45, f"今日 00:00 至今尚無【{keyword}】相關新貼文", ha="center", fontsize=14, color="#94A3B8")
     else:
         ax1 = fig1.add_axes([0.14, 0.13, 0.34, 0.55], facecolor="white")
         exploded_cats = df_all["主題分類"].dropna().str.split(" / ").explode()
@@ -439,9 +483,10 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword="
         ax2.grid(axis="y", linestyle="--", alpha=0.4)
         ax2.legend(loc="upper left", frameon=True, facecolor="white", edgecolor="#E2E8F0", fontsize=10)
 
-    plt.savefig(DASHBOARD_IMG, bbox_inches="tight", facecolor=fig1.get_facecolor())
+    plt.savefig(dash_img_path, bbox_inches="tight", facecolor=fig1.get_facecolor())
     plt.close(fig1)
 
+    # 圖卡 2：異常熱點與時間軸
     fig2 = plt.figure(figsize=(11, 7.6), dpi=160, facecolor=bg_color)
     fig2.suptitle(
         f"🚨 【{keyword}】進線異常熱點與即時時間軸（圖 2/2）",
@@ -459,7 +504,6 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword="
         priority_df = pd.DataFrame()
         display_df = pd.DataFrame()
 
-    # 熱點統計固定分析「今日全部貼文 (df_all)」，確保 PTT 發文與推文 IP 完整納入
     region_str, service_str = extract_hotspots(df_all if not df_all.empty else display_df)
 
     ax_top = fig2.add_axes([0.05, 0.71, 0.90, 0.18], facecolor="#FFF1F2")
@@ -507,7 +551,7 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword="
         ax_list.text(
             0.5,
             0.45,
-            "✅ 今日 00:00 至今尚無任何異常或新增討論紀錄。",
+            f"✅ 今日 00:00 至今尚無【{keyword}】相關異常或新增討論。",
             ha="center",
             va="center",
             fontsize=13.5,
@@ -545,9 +589,9 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword="
         color="#64748B",
     )
 
-    plt.savefig(ALERT_CARD_IMG, bbox_inches="tight", facecolor=fig2.get_facecolor())
+    plt.savefig(alert_img_path, bbox_inches="tight", facecolor=fig2.get_facecolor())
     plt.close(fig2)
-    print(f"[儀表板] 已成功生成客服歸因雙圖卡：{DASHBOARD_IMG} 與 {ALERT_CARD_IMG}")
+    print(f"[儀表板] 已成功生成【{keyword}】雙圖卡：{dash_img_path} 與 {alert_img_path}")
 
 
 def is_recent_article(pub_date_str, max_hours=MAX_ARTICLE_AGE_HOURS):
@@ -577,7 +621,7 @@ def classify_article(title, content=""):
     return " / ".join(matched_categories) if matched_categories else "一般諮詢/其他"
 
 
-def fetch_google_rss(query, platform_label, max_results=20):
+def fetch_google_rss(query, platform_label, must_contain_kws, max_results=20):
     time_bounded_query = f"{query} when:1d"
     encoded_q = urllib.parse.quote(time_bounded_query)
     url = f"https://news.google.com/rss/search?q={encoded_q}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant&tbs=qdr:d"
@@ -592,7 +636,7 @@ def fetch_google_rss(query, platform_label, max_results=20):
             title = item.title.text.strip() if item.title else ""
             title_lower = title.lower()
 
-            if not any(kw in title_lower for kw in MUST_CONTAIN_KEYWORDS):
+            if not any(kw in title_lower for kw in must_contain_kws):
                 continue
 
             if any(noise in title_lower for noise in NOISE_KEYWORDS):
@@ -629,7 +673,7 @@ def fetch_google_rss(query, platform_label, max_results=20):
     return results
 
 
-def fetch_ptt_board(board_name, platform_label, keyword="", pages=2):
+def fetch_ptt_board(board_name, platform_label, keyword="", pages=2, strict_filter=False, must_contain_kws=None):
     base_url = "https://www.ptt.cc"
     if keyword:
         encoded_kw = urllib.parse.quote(keyword)
@@ -678,12 +722,10 @@ def fetch_ptt_board(board_name, platform_label, keyword="", pages=2):
                     push_texts = []
                     push_ips = []
 
-                    # 1. 擷取原 PO 發文者的發信站 IP（支援舊版「來自:」與新版「※ 文章網址:」前一行）
                     author_ip_match = re.search(r"來自:\s*((?:\d{1,3}\.){3}\d{1,3})", main_content.text)
                     if author_ip_match:
                         push_ips.append(author_ip_match.group(1))
 
-                    # 2. 擷取底下最新 50 則推文者的文字與 IP
                     for push_div in main_content.find_all("div", class_="push")[-50:]:
                         p_content = push_div.find("span", class_="push-content")
                         if p_content:
@@ -719,6 +761,11 @@ def fetch_ptt_board(board_name, platform_label, keyword="", pages=2):
                     if pushes_joined:
                         combined_text += f"\n【推文回報】{pushes_joined}"
 
+                if strict_filter and must_contain_kws:
+                    check_lower = f"{title} {combined_text}".lower()
+                    if not any(kw in check_lower for kw in must_contain_kws):
+                        continue
+
                 category = classify_article(title, combined_text)
 
                 results.append({
@@ -749,24 +796,29 @@ def fetch_ptt_board(board_name, platform_label, keyword="", pages=2):
     return results
 
 
-def step_crawl_and_plot(keyword="中華電信"):
+def run_single_profile_crawl(profile):
+    keyword = profile["name"]
+    output_file = profile["csv_file"]
+    dash_img_path = os.path.join(BASE_DIR, profile["dash_img"])
+    alert_img_path = os.path.join(BASE_DIR, profile["alert_img"])
+    state_file = profile["state_file"]
+    must_contain = profile["must_contain"]
+
     new_data = []
-    print(f"=== 開始執行客服爆量即時歸因爬蟲（關鍵字：{keyword}）===\n")
+    print(f"\n=== 開始執行【{keyword}】獨立爬蟲專案 ===")
 
-    new_data.extend(fetch_ptt_board("MobileComm", "PTT 行動通訊", keyword=keyword, pages=2))
-    new_data.extend(fetch_ptt_board("Broad_Band", "PTT 光世代固網", keyword="", pages=1))
-    new_data.extend(fetch_ptt_board("MOD", "PTT MOD影視", keyword="", pages=1))
+    for board_name, label, kw, pages, strict in profile["ptt_targets"]:
+        new_data.extend(
+            fetch_ptt_board(
+                board_name, label, keyword=kw, pages=pages,
+                strict_filter=strict, must_contain_kws=must_contain
+            )
+        )
 
-    news_query = f"{keyword} (斷線 OR 故障 OR 異常 OR 塞車 OR 訊號 OR 系統)"
-    new_data.extend(fetch_google_rss(news_query, "新聞媒體", max_results=20))
+    new_data.extend(fetch_google_rss(profile["news_query"], "新聞媒體", must_contain, max_results=20))
 
-    social_targets = [
-        ("Dcard", f"{keyword} site:dcard.tw"),
-        ("Threads", f"{keyword} site:threads.net"),
-        ("Mobile01", f"{keyword} site:mobile01.com"),
-    ]
-    for platform_name, search_query in social_targets:
-        new_data.extend(fetch_google_rss(search_query, platform_name, max_results=20))
+    for platform_name, search_query in profile["social_targets"]:
+        new_data.extend(fetch_google_rss(search_query, platform_name, must_contain, max_results=20))
         time.sleep(0.8)
 
     column_order = [
@@ -782,9 +834,9 @@ def step_crawl_and_plot(keyword="中華電信"):
     today_prefix = get_tw_now().strftime("%Y-%m-%d")
     use_old_data = False
 
-    if os.path.exists(OUTPUT_FILE):
+    if os.path.exists(output_file):
         try:
-            df_old = pd.read_csv(OUTPUT_FILE, encoding="utf-8-sig")
+            df_old = pd.read_csv(output_file, encoding="utf-8-sig")
             if not df_old.empty and "抓取時間" in df_old.columns:
                 valid_cats = "區域/骨幹斷網|帳務/簡訊/App異常|轉播/活動塞車|資費/續約/攜碼潮|一般諮詢/其他"
                 df_old_today = df_old[
@@ -795,9 +847,9 @@ def step_crawl_and_plot(keyword="中華電信"):
                     use_old_data = True
                     df_old = df_old_today
                 else:
-                    print(f"[每日重置] 自動清空過期或舊版格式資料，建立全新今日戰情！")
+                    print(f"[{keyword} 每日重置] 自動清空過期資料，建立全新今日戰情！")
         except Exception as e:
-            print(f"[每日重置] 讀取舊檔異常，直接建立今日新檔：{e}")
+            print(f"[{keyword} 每日重置] 讀取舊檔異常：{e}")
 
     if use_old_data:
         old_links = set(df_old["文章連結"].dropna().astype(str))
@@ -813,7 +865,7 @@ def step_crawl_and_plot(keyword="中華電信"):
         df_final = df_new
 
     df_final = df_final[column_order]
-    df_final.to_csv(OUTPUT_FILE, index=False, encoding="utf-8-sig")
+    df_final.to_csv(output_file, index=False, encoding="utf-8-sig")
 
     alert_articles = (
         df_filtered[df_filtered["主題分類"].str.contains("區域/骨幹斷網|帳務/簡訊/App異常|轉播/活動塞車", na=False)]
@@ -836,9 +888,10 @@ def step_crawl_and_plot(keyword="中華電信"):
         alert_count=len(alert_articles),
         last_1h_count=len(df_1h),
         keyword=keyword,
+        dash_img_path=dash_img_path,
+        alert_img_path=alert_img_path,
     )
 
-    # 熱點統計固定分析「今日全部貼文 (df_final)」，確保 PTT 發文與推文 IP 完整呈現
     region_str, service_str = extract_hotspots(df_final)
 
     df_relevant = (
@@ -852,9 +905,13 @@ def step_crawl_and_plot(keyword="中華電信"):
         else pd.DataFrame(columns=column_order)
     )
     latest_for_line = df_1h_relevant.head(5) if not df_1h_relevant.empty else df_relevant.head(5)
+    if latest_for_line.empty and not df_final.empty:
+        latest_for_line = df_final.head(5)
 
     state = {
         "keyword": keyword,
+        "dash_img": profile["dash_img"],
+        "alert_img": profile["alert_img"],
         "new_count": len(df_filtered),
         "total_count": len(df_final),
         "last_1h_count": len(df_1h),
@@ -863,23 +920,27 @@ def step_crawl_and_plot(keyword="中華電信"):
         "alerts": alert_articles.head(8).to_dict(orient="records"),
         "latest_links": latest_for_line.to_dict(orient="records"),
     }
-    with open(STATE_FILE, "w", encoding="utf-8") as f:
+    with open(state_file, "w", encoding="utf-8") as f:
         json.dump(state, f, ensure_ascii=False)
 
 
-def step_notify():
-    if not LINE_CONFIG["enabled"] or not os.path.exists(STATE_FILE):
+def step_crawl_and_plot():
+    for profile in PROFILES:
+        run_single_profile_crawl(profile)
+
+
+def send_line_push_for_profile(profile):
+    state_file = profile["state_file"]
+    if not os.path.exists(state_file):
         return
 
     token = LINE_CONFIG["channel_access_token"]
     user_id = LINE_CONFIG["user_id"]
-    print(f"[診斷資訊] 讀取到的 LINE_TOKEN 長度為：{len(token)} 字元")
-
     if not token or not user_id:
-        print("[LINE 錯誤] LINE_TOKEN 或 LINE_USER_ID 為空值！請確認 GitHub Secrets 設定。")
+        print("[LINE 錯誤] LINE_TOKEN 或 LINE_USER_ID 為空值！")
         return
 
-    with open(STATE_FILE, "r", encoding="utf-8") as f:
+    with open(state_file, "r", encoding="utf-8") as f:
         state = json.load(f)
 
     alerts = state.get("alerts", [])
@@ -887,7 +948,7 @@ def step_notify():
     new_count = state.get("new_count", 0)
     total_count = state.get("total_count", 0)
     last_1h_count = state.get("last_1h_count", 0)
-    keyword = state.get("keyword", "中華電信")
+    keyword = state.get("keyword", profile["name"])
     region_str = state.get("region_hotspot", "")
     service_str = state.get("service_hotspot", "")
 
@@ -897,7 +958,7 @@ def step_notify():
         and not is_manual
         and not (ALWAYS_SEND_DASHBOARD_ON_NEW and new_count > 0)
     ):
-        print("[LINE 略過] 本次無新異常且無需發送戰情圖。")
+        print(f"[LINE 略過] 【{keyword}】本次無新異常且無需發送戰情圖。")
         return
 
     now_str = get_tw_now().strftime("%Y-%m-%d %H:%M")
@@ -905,12 +966,12 @@ def step_notify():
     branch = os.environ.get("GITHUB_BRANCH", "main")
     cache_buster = int(time.time())
 
-    img1_url = f"https://raw.githubusercontent.com/{repo}/{branch}/dashboard.png?t={cache_buster}" if repo else ""
-    img2_url = f"https://raw.githubusercontent.com/{repo}/{branch}/alert_card.png?t={cache_buster}" if repo else ""
+    img1_url = f"https://raw.githubusercontent.com/{repo}/{branch}/{state['dash_img']}?t={cache_buster}" if repo else ""
+    img2_url = f"https://raw.githubusercontent.com/{repo}/{branch}/{state['alert_img']}?t={cache_buster}" if repo else ""
 
     if alerts:
         lines = [
-            "🚨 【客服進線爆量原因速報】",
+            f"🚨 【{keyword} 客服進線爆量速報】",
             f"偵測到 {len(alerts)} 篇「{keyword}」異常/斷網/塞車最新討論！",
             f"⚡ 近 1 小時新動態：{last_1h_count} 篇",
             f"📍 地區熱點（含發文/推文IP）：{region_str}",
@@ -942,7 +1003,7 @@ def step_notify():
                 if row.get("文章連結"):
                     lines.append(f"🔗 {row['文章連結']}")
         else:
-            lines.append("━━━━━━━━━━━━━━\n✅ 今日目前無任何異常、斷線或資費熱議貼文。")
+            lines.append(f"━━━━━━━━━━━━━━\n✅ 今日目前無任何【{keyword}】相關貼文。")
 
     messages = [{"type": "text", "text": "\n".join(lines)}]
 
@@ -971,17 +1032,25 @@ def step_notify():
 
     res = requests.post(url, headers=headers, json=payload, timeout=15)
     if res.status_code == 200:
-        print("[LINE 通知] 已成功發送離線+線上雙重 IP 區域定位客服報告！")
+        print(f"[LINE 通知] 已成功發送【{keyword}】雙圖卡與連結！")
     else:
-        print(f"[LINE 失敗] 狀態碼：{res.status_code}，錯誤：{res.text}")
+        print(f"[LINE 失敗] 【{keyword}】狀態碼：{res.status_code}，錯誤：{res.text}")
+
+
+def step_notify():
+    if not LINE_CONFIG["enabled"]:
+        return
+    for profile in PROFILES:
+        send_line_push_for_profile(profile)
+        time.sleep(1)
 
 
 if __name__ == "__main__":
     if "--step" in sys.argv:
         step_name = sys.argv[sys.argv.index("--step") + 1]
         if step_name == "crawl_and_plot":
-            step_crawl_and_plot(keyword="中華電信")
+            step_crawl_and_plot()
         elif step_name == "notify":
             step_notify()
     else:
-        step_crawl_and_plot(keyword="中華電信")
+        step_crawl_and_plot()
