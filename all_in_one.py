@@ -24,13 +24,8 @@ LINE_CONFIG = {
     "user_id": os.environ.get("LINE_USER_ID", "").strip(),
 }
 
-# 只抓取「幾個小時內」發布的新文章？（預設 24 小時內，且每日 00:00 自動清空重算）
 MAX_ARTICLE_AGE_HOURS = 24
-
-# 是否在每次發現新文章時都附帶發送戰情圖卡？
 ALWAYS_SEND_DASHBOARD_ON_NEW = True
-
-# 本次新增幾篇「區域/骨幹斷網」以上，自動切換為紅色警戒風格？
 ALERT_THRESHOLD = 2
 
 HEADERS = {
@@ -71,7 +66,6 @@ CATEGORY_KEYWORDS = {
     ],
 }
 
-# 受災縣市與區域萃取字典（含 PTT 推文簡稱）
 REGION_KEYWORDS = {
     "台北/新北": ["台北", "臺北", "新北", "雙北", "板橋", "三重", "中和", "永和", "新莊", "新店", "淡水", "汐止", "內湖", "信義", "大安", "士林", "北投", "天母", "林口"],
     "桃園": ["桃園", "中壢", "平鎮", "八德", "蘆竹", "龜山", "楊梅", "龍潭"],
@@ -85,9 +79,8 @@ REGION_KEYWORDS = {
     "宜花東/離島": ["宜蘭", "羅東", "花蓮", "台東", "臺東", "澎湖", "金門", "馬祖"],
 }
 
-# 影響業務類別萃取字典
 SERVICE_KEYWORDS = {
-    "光世代/家用固網": ["光世代", "固網", "寬頻", "小烏龜", "數據機", "wifi", "家裡網路", "家用", "光纖", "pppoe"],
+    "光世代/固網": ["光世代", "固網", "寬頻", "小烏龜", "數據機", "wifi", "家裡網路", "家用", "光纖", "pppoe"],
     "行動網路(4G/5G)": ["行動", "5g", "4g", "手機網路", "門號", "基地台", "訊號", "volte", "漫遊", "無法撥出"],
     "MOD/Hami影音": ["mod", "hami", "hamivideo", "機上盒", "愛爾達", "轉播"],
     "國際海纜/連外": ["海纜", "連外", "國外網站", "延遲", "ping", "遊戲", "海底電纜"],
@@ -144,7 +137,6 @@ def configure_chinese_font():
 
 
 def extract_hotspots(df_target):
-    """掃描貼文標題、內文與 PTT 推文，精準計算受災地區與業務分布"""
     region_counter = Counter()
     service_counter = Counter()
 
@@ -156,7 +148,6 @@ def extract_hotspots(df_target):
         text = f"{title} {summary}".lower()
 
         for region, kws in REGION_KEYWORDS.items():
-            # 計算該篇文章（含底下所有推文）提到該地區的總次數，反映災情熱度
             hits = sum(text.count(kw.lower()) for kw in kws)
             if hits > 0:
                 region_counter[region] += hits
@@ -180,7 +171,6 @@ def extract_hotspots(df_target):
 
 
 def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword="中華電信"):
-    """生成兩張高留白、大字體獨立圖卡 (dashboard.png + alert_card.png)"""
     configure_chinese_font()
 
     is_emergency = alert_count >= ALERT_THRESHOLD or last_1h_count >= 2
@@ -229,7 +219,6 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword="
     if df_all.empty:
         fig1.text(0.5, 0.45, "今日 00:00 至今尚無符合條件之異常貼文", ha="center", fontsize=14, color="#94A3B8")
     else:
-        # 左圖：客服進線 4 大原因分布（橫向長條圖，比平台分布更能直接歸因）
         ax1 = fig1.add_axes([0.14, 0.13, 0.34, 0.55], facecolor="white")
         exploded_cats = df_all["主題分類"].dropna().str.split(" / ").explode()
         cat_counts = exploded_cats.value_counts().sort_values(ascending=True)
@@ -267,7 +256,6 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword="
             )
         ax1.set_xlim(0, max(cat_counts.values) * 1.22)
 
-        # 右圖：近 24 小時分時段聲量趨勢折線圖
         ax2 = fig1.add_axes([0.55, 0.13, 0.38, 0.55], facecolor="white")
         hours_list = [(now_dt - timedelta(hours=i)).replace(minute=0, second=0, microsecond=0) for i in range(23, -1, -1)]
         hour_labels = [h.strftime("%H:%M") for h in hours_list]
@@ -327,7 +315,6 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword="
 
     region_str, service_str = extract_hotspots(display_df)
 
-    # 上方熱點定位資訊框（包含 PTT 推文統計）
     ax_top = fig2.add_axes([0.05, 0.71, 0.90, 0.18], facecolor="#FFF1F2")
     ax_top.set_xlim(0, 1)
     ax_top.set_ylim(0, 1)
@@ -343,7 +330,6 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword="
     ax_top.text(0.03, 0.70, region_wrapped, fontsize=12.5, fontweight="bold", color="#991B1B", va="center")
     ax_top.text(0.03, 0.28, service_wrapped, fontsize=12.5, fontweight="bold", color="#1E293B", va="center")
 
-    # 下方最新 5 則貼文時間軸清單
     ax_list = fig2.add_axes([0.05, 0.08, 0.90, 0.59], facecolor="white")
     ax_list.set_xlim(0, 1)
     ax_list.set_ylim(0, 1)
@@ -457,7 +443,14 @@ def fetch_google_rss(query, platform_label, max_results=20):
 
         for item in items[:max_results]:
             title = item.title.text.strip() if item.title else ""
-            link = item.link.text.strip() if item.link else ""
+
+            # 強化抓取連結：避免 XML 解析時抓到空值
+            link = ""
+            if item.link and item.link.text and item.link.text.strip():
+                link = item.link.text.strip()
+            elif item.link and item.link.next_sibling:
+                link = str(item.link.next_sibling).strip()
+
             pub_date = item.pubDate.text.strip() if item.pubDate else ""
             source = item.source.text.strip() if item.source else platform_label
 
@@ -484,7 +477,6 @@ def fetch_google_rss(query, platform_label, max_results=20):
 
 
 def fetch_ptt_board(board_name, platform_label, keyword="", pages=2):
-    """直抓指定 PTT 看板（含文章內文與最新 50 則推文，即時捕捉災情擴散）"""
     base_url = "https://www.ptt.cc"
     if keyword:
         encoded_kw = urllib.parse.quote(keyword)
@@ -530,7 +522,6 @@ def fetch_ptt_board(board_name, platform_label, keyword="", pages=2):
                         stop_paging = True
                         continue
 
-                    # 萃取最新 50 則推文內容（關鍵災情地點通常藏在推文裡）
                     push_texts = []
                     for push_div in main_content.find_all("div", class_="push")[-50:]:
                         p_content = push_div.find("span", class_="push-content")
@@ -585,12 +576,10 @@ def step_crawl_and_plot(keyword="中華電信"):
     new_data = []
     print(f"=== 開始執行客服爆量即時歸因爬蟲（關鍵字：{keyword}）===\n")
 
-    # 1. 最即時陣地：PTT 三大關鍵看板直抓（行動、寬頻固網、MOD）
     new_data.extend(fetch_ptt_board("MobileComm", "PTT 行動通訊", keyword=keyword, pages=2))
     new_data.extend(fetch_ptt_board("Broad_Band", "PTT 光世代固網", keyword="", pages=1))
     new_data.extend(fetch_ptt_board("MOD", "PTT MOD影視", keyword="", pages=1))
 
-    # 2. 輔助社群與即時新聞（嚴格限定 24 小時內）
     new_data.extend(fetch_google_rss(f"{keyword}", "新聞媒體", max_results=20))
     social_targets = [
         ("Dcard", f"{keyword} site:dcard.tw"),
@@ -611,7 +600,6 @@ def step_crawl_and_plot(keyword="中華電信"):
         df_new.drop_duplicates(subset=["文章連結"], inplace=True)
         df_new.drop_duplicates(subset=["文章標題"], inplace=True)
 
-    # 跨日 00:00 自動清空重算機制
     today_prefix = get_tw_now().strftime("%Y-%m-%d")
     use_old_data = False
 
@@ -644,14 +632,12 @@ def step_crawl_and_plot(keyword="中華電信"):
     df_final = df_final[column_order]
     df_final.to_csv(OUTPUT_FILE, index=False, encoding="utf-8-sig")
 
-    # 篩選「區域/骨幹斷網」與「帳務/簡訊/App異常」等高優先級進線原因
     alert_articles = (
         df_filtered[df_filtered["主題分類"].str.contains("區域/骨幹斷網|帳務/簡訊/App異常|轉播/活動塞車", na=False)]
         if not df_filtered.empty
         else pd.DataFrame(columns=column_order)
     )
 
-    # 計算「近 1 小時內」的新貼文數（判斷是否正在發生突發爆量）
     now_dt = get_tw_now()
     cutoff_1h = now_dt - timedelta(hours=1)
     last_1h_rows = []
@@ -672,6 +658,9 @@ def step_crawl_and_plot(keyword="中華電信"):
     hotspot_target = df_1h if not df_1h.empty else (alert_articles if not alert_articles.empty else df_final)
     region_str, service_str = extract_hotspots(hotspot_target)
 
+    # 將近 1 小時貼文或今日最新貼文存入 state，確保 LINE 通知一定有可點擊連結
+    latest_for_line = df_1h.head(5) if not df_1h.empty else df_final.head(5)
+
     state = {
         "keyword": keyword,
         "new_count": len(df_filtered),
@@ -680,7 +669,7 @@ def step_crawl_and_plot(keyword="中華電信"):
         "region_hotspot": region_str,
         "service_hotspot": service_str,
         "alerts": alert_articles.head(8).to_dict(orient="records"),
-        "recent_1h": df_1h.head(5).to_dict(orient="records"),
+        "latest_links": latest_for_line.to_dict(orient="records"),
     }
     with open(STATE_FILE, "w", encoding="utf-8") as f:
         json.dump(state, f, ensure_ascii=False)
@@ -702,7 +691,7 @@ def step_notify():
         state = json.load(f)
 
     alerts = state.get("alerts", [])
-    recent_1h = state.get("recent_1h", [])
+    latest_links = state.get("latest_links", [])
     new_count = state.get("new_count", 0)
     total_count = state.get("total_count", 0)
     last_1h_count = state.get("last_1h_count", 0)
@@ -741,7 +730,8 @@ def step_notify():
             dt = parse_to_tw_datetime(row.get("發布時間")) or parse_to_tw_datetime(row.get("抓取時間"))
             time_tag = dt.strftime("%H:%M") if dt else "--:--"
             lines.append(f"\n{idx}. [{time_tag}] [{row['平台分類']}] {row['文章標題']}")
-            lines.append(f"🔗 {row['文章連結']}")
+            if row.get("文章連結"):
+                lines.append(f"🔗 {row['文章連結']}")
     else:
         lines = [
             f"📊 【{keyword} 客服輿情即時快報】",
@@ -750,12 +740,15 @@ def step_notify():
             f"📡 業務熱點：{service_str}",
             f"🕒 查詢時間：{now_str}（目前無新增重大斷網告警）",
         ]
-        if recent_1h:
-            lines.append("━━━━━━━━━━━━━━\n⚡ 近 1 小時最新貼文：")
-            for idx, row in enumerate(recent_1h[:3], start=1):
+        if latest_links:
+            section_title = "⚡ 近 1 小時最新貼文：" if last_1h_count > 0 else "📋 今日最新動態（Top 5）："
+            lines.append(f"━━━━━━━━━━━━━━\n{section_title}")
+            for idx, row in enumerate(latest_links[:5], start=1):
                 dt = parse_to_tw_datetime(row.get("發布時間")) or parse_to_tw_datetime(row.get("抓取時間"))
                 time_tag = dt.strftime("%H:%M") if dt else "--:--"
-                lines.append(f"{idx}. [{time_tag}] [{row['平台分類']}] {row['文章標題']}")
+                lines.append(f"\n{idx}. [{time_tag}] [{row['平台分類']}] {row['文章標題']}")
+                if row.get("文章連結"):
+                    lines.append(f"🔗 {row['文章連結']}")
 
     messages = [{"type": "text", "text": "\n".join(lines)}]
 
@@ -784,7 +777,7 @@ def step_notify():
 
     res = requests.post(url, headers=headers, json=payload, timeout=15)
     if res.status_code == 200:
-        print("[LINE 通知] 已成功發送客服爆量歸因雙圖卡！")
+        print("[LINE 通知] 已成功發送客服爆量歸因雙圖卡與連結！")
     else:
         print(f"[LINE 失敗] 狀態碼：{res.status_code}，錯誤：{res.text}")
 
