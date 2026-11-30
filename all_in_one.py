@@ -24,8 +24,13 @@ LINE_CONFIG = {
     "user_id": os.environ.get("LINE_USER_ID", "").strip(),
 }
 
+# 只抓取「幾個小時內」發布的新文章？（預設 24 小時內，且配合跨日 00:00 自動清空）
 MAX_ARTICLE_AGE_HOURS = 24
+
+# 是否在每次發現新文章時都附帶發送戰情圖卡？
 ALWAYS_SEND_DASHBOARD_ON_NEW = True
+
+# 本次新增幾篇「技術障礙」以上，戰情圖卡自動切換為紅色警戒風格？
 ALERT_THRESHOLD = 2
 
 HEADERS = {
@@ -179,13 +184,14 @@ def generate_dashboards(df_all, new_count, alert_count, keyword="中華電信"):
     title_prefix = "🚨 【緊急障礙警戒】" if is_emergency else "📊 "
     now_dt = get_tw_now()
     now_str = now_dt.strftime("%Y-%m-%d %H:%M")
+    today_date_str = now_dt.strftime("%Y-%m-%d")
 
     # =================================================================
-    # 圖卡 1：dashboard.png（全網數據總覽）
+    # 圖卡 1：dashboard.png（今日全網數據總覽）
     # =================================================================
     fig1 = plt.figure(figsize=(12, 6.8), dpi=160, facecolor=bg_color)
     fig1.suptitle(
-        f"{title_prefix}【{keyword}】全網輿情數據總覽（圖 1/2）",
+        f"{title_prefix}【{keyword}】今日輿情數據總覽（圖 1/2）",
         fontsize=20,
         fontweight="bold",
         color=title_color,
@@ -193,7 +199,7 @@ def generate_dashboards(df_all, new_count, alert_count, keyword="中華電信"):
     )
 
     kpi_specs = [
-        ("累積監控總聲量", f"{len(df_all)} 篇", "#2563EB", 0.18),
+        ("今日累積總聲量", f"{len(df_all)} 篇", "#2563EB", 0.18),
         ("本次新增貼文", f"+{new_count} 篇", "#059669", 0.50),
         (
             "技術障礙/斷網 (本次)",
@@ -209,19 +215,19 @@ def generate_dashboards(df_all, new_count, alert_count, keyword="中華電信"):
     fig1.text(
         0.93,
         0.025,
-        f"資料更新時間：{now_str} (台灣時間) ｜ 累積總收錄：{len(df_all)} 篇",
+        f"統計區間：{today_date_str} 00:00 起 ｜ 更新時間：{now_str} (台灣時間)",
         ha="right",
         fontsize=10,
         color="#64748B",
     )
 
     if df_all.empty:
-        fig1.text(0.5, 0.45, "目前尚無足夠資料可供繪製圖表", ha="center", fontsize=14, color="#94A3B8")
+        fig1.text(0.5, 0.45, "今日 00:00 至今尚無符合條件之新貼文", ha="center", fontsize=14, color="#94A3B8")
     else:
         ax1 = fig1.add_axes([0.08, 0.13, 0.38, 0.55], facecolor="white")
         platform_counts = df_all["平台分類"].value_counts().sort_values(ascending=True)
         bars = ax1.barh(platform_counts.index, platform_counts.values, color="#3B82F6", height=0.55)
-        ax1.set_title("各平台累積聲量分布", fontsize=13.5, fontweight="bold", color="#1E293B", pad=12)
+        ax1.set_title("今日各平台聲量分布", fontsize=13.5, fontweight="bold", color="#1E293B", pad=12)
         ax1.spines["top"].set_visible(False)
         ax1.spines["right"].set_visible(False)
         ax1.spines["left"].set_color("#CBD5E1")
@@ -253,7 +259,7 @@ def generate_dashboards(df_all, new_count, alert_count, keyword="中華電信"):
                 if dt_hour in total_by_hour:
                     total_by_hour[dt_hour] += 1
                     cat_val = str(row.get("主題分類", ""))
-                    if "技術障礙" in cat_val or "網路斷線/客訴" in cat_val:
+                    if "技術障礙" in cat_val:
                         alert_by_hour[dt_hour] += 1
 
         y_total = [total_by_hour[h] for h in hours_list]
@@ -282,7 +288,7 @@ def generate_dashboards(df_all, new_count, alert_count, keyword="中華電信"):
     # =================================================================
     fig2 = plt.figure(figsize=(11, 7.6), dpi=160, facecolor=bg_color)
     fig2.suptitle(
-        f"🚨 【{keyword}】障礙熱點定位與即時快訊（圖 2/2）",
+        f"🚨 【{keyword}】今日障礙熱點定位與快訊（圖 2/2）",
         fontsize=19,
         fontweight="bold",
         color="#991B1B" if is_emergency else "#1E293B",
@@ -290,19 +296,12 @@ def generate_dashboards(df_all, new_count, alert_count, keyword="中華電信"):
     )
 
     if not df_all.empty:
-        mask_alert = df_all["主題分類"].astype(str).str.contains("技術障礙|網路斷線/客訴", na=False)
+        mask_alert = df_all["主題分類"].astype(str).str.contains("技術障礙", na=False)
         all_alerts_df = df_all[mask_alert]
     else:
         all_alerts_df = pd.DataFrame()
 
-    recent_alerts = []
-    cutoff_24h = now_dt - timedelta(hours=24)
-    for _, row in all_alerts_df.iterrows():
-        dt = parse_to_tw_datetime(row.get("發布時間")) or parse_to_tw_datetime(row.get("抓取時間"))
-        if dt and dt >= cutoff_24h:
-            recent_alerts.append(row)
-    df_hotspot_source = pd.DataFrame(recent_alerts) if recent_alerts else all_alerts_df.head(10)
-    region_str, service_str = extract_hotspots(df_hotspot_source)
+    region_str, service_str = extract_hotspots(all_alerts_df)
 
     # 上方熱點定位資訊框
     ax_top = fig2.add_axes([0.05, 0.71, 0.90, 0.18], facecolor="#FFF1F2")
@@ -333,7 +332,7 @@ def generate_dashboards(df_all, new_count, alert_count, keyword="中華電信"):
     ax_list.text(
         0.03,
         0.92,
-        "🕒 最新「技術障礙 / 斷網」貼文時間軸（Top 5）",
+        "🕒 今日最新「技術障礙 / 斷網」貼文時間軸（Top 5）",
         fontsize=13.5,
         fontweight="bold",
         color="#1E293B",
@@ -346,7 +345,7 @@ def generate_dashboards(df_all, new_count, alert_count, keyword="中華電信"):
         ax_list.text(
             0.5,
             0.45,
-            "✅ 目前資料庫中尚無任何網路斷線或技術障礙紀錄。",
+            "✅ 今日 00:00 至今尚無任何網路斷線或技術障礙紀錄。",
             ha="center",
             va="center",
             fontsize=13.5,
@@ -358,7 +357,7 @@ def generate_dashboards(df_all, new_count, alert_count, keyword="中華電信"):
             platform = str(row.get("平台分類", "未知平台")).replace(" (直抓完整版)", "")
             title = str(row.get("文章標題", "")).strip()
             dt = parse_to_tw_datetime(row.get("發布時間")) or parse_to_tw_datetime(row.get("抓取時間"))
-            time_tag = dt.strftime("%m/%d %H:%M") if dt else "時間未知"
+            time_tag = dt.strftime("%H:%M") if dt else "--:--"
 
             if len(title) > 34:
                 title = title[:33] + "..."
@@ -378,7 +377,7 @@ def generate_dashboards(df_all, new_count, alert_count, keyword="中華電信"):
     fig2.text(
         0.95,
         0.025,
-        f"資料更新時間：{now_str} (台灣時間) ｜ 累積技術障礙：{len(all_alerts_df)} 篇",
+        f"統計區間：{today_date_str} 00:00 起 ｜ 今日技術障礙：{len(all_alerts_df)} 篇",
         ha="right",
         fontsize=10,
         color="#64748B",
@@ -390,15 +389,19 @@ def generate_dashboards(df_all, new_count, alert_count, keyword="中華電信"):
 
 
 def is_recent_article(pub_date_str, max_hours=MAX_ARTICLE_AGE_HOURS):
-    if not pub_date_str:
-        return True
+    """嚴格時間過濾：無法確認時間或超過指定小時數的舊聞一律丟棄"""
+    if not pub_date_str or str(pub_date_str).strip() == "":
+        return False
+
     now_utc = datetime.now(timezone.utc)
     cutoff_utc = now_utc - timedelta(hours=max_hours)
 
     dt_tw = parse_to_tw_datetime(pub_date_str)
     if dt_tw is not None:
-        return dt_tw.astimezone(timezone.utc) >= cutoff_utc
-    return True
+        dt_utc = dt_tw.astimezone(timezone.utc)
+        return cutoff_utc <= dt_utc <= (now_utc + timedelta(minutes=10))
+
+    return False
 
 
 def classify_article(title, content=""):
@@ -416,7 +419,7 @@ def classify_article(title, content=""):
 def fetch_google_rss(query, platform_label, max_results=20):
     time_bounded_query = f"{query} when:1d"
     encoded_q = urllib.parse.quote(time_bounded_query)
-    url = f"https://news.google.com/rss/search?q={encoded_q}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant"
+    url = f"https://news.google.com/rss/search?q={encoded_q}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant&tbs=qdr:d"
 
     results = []
     try:
@@ -490,7 +493,7 @@ def fetch_ptt_direct(keyword="中華電信", pages=2):
                     metas = main_content.find_all("span", class_="article-meta-value")
                     pub_time = metas[3].text.strip() if len(metas) >= 4 else ""
 
-                    if pub_time and not is_recent_article(pub_time):
+                    if not pub_time or not is_recent_article(pub_time):
                         stop_paging = True
                         continue
 
@@ -562,8 +565,24 @@ def step_crawl_and_plot(keyword="中華電信"):
         df_new.drop_duplicates(subset=["文章連結"], inplace=True)
         df_new.drop_duplicates(subset=["文章標題"], inplace=True)
 
+    # 跨日自動清空機制：檢查舊檔中的抓取日期是否為「今日（台灣時間 YYYY-MM-DD）」
+    today_prefix = get_tw_now().strftime("%Y-%m-%d")
+    use_old_data = False
+
     if os.path.exists(OUTPUT_FILE):
-        df_old = pd.read_csv(OUTPUT_FILE, encoding="utf-8-sig")
+        try:
+            df_old = pd.read_csv(OUTPUT_FILE, encoding="utf-8-sig")
+            if not df_old.empty and "抓取時間" in df_old.columns:
+                df_old_today = df_old[df_old["抓取時間"].astype(str).str.startswith(today_prefix)]
+                if not df_old_today.empty:
+                    use_old_data = True
+                    df_old = df_old_today
+                else:
+                    print(f"[每日重置] 偵測到已跨過 00:00（今日為 {today_prefix}），自動清空昨日累積資料！")
+        except Exception as e:
+            print(f"[每日重置] 讀取舊檔異常，直接建立今日新檔：{e}")
+
+    if use_old_data:
         old_links = set(df_old["文章連結"].dropna().astype(str))
         old_titles = set(df_old["文章標題"].dropna().astype(str))
 
@@ -661,9 +680,9 @@ def step_notify():
             lines.append(f"🔗 {row['文章連結']}")
     else:
         lines = [
-            f"📊 【{keyword} 障礙與輿情戰情快報】",
+            f"📊 【{keyword} 今日障礙與輿情快報】",
             f"本次新增 {new_count} 篇最新討論（無新增技術障礙/斷網）。",
-            f"累積總收錄：{total_count} 篇｜時間：{now_str}",
+            f"今日累積：{total_count} 篇｜時間：{now_str}",
         ]
 
     messages = [{"type": "text", "text": "\n".join(lines)}]
@@ -693,7 +712,7 @@ def step_notify():
 
     res = requests.post(url, headers=headers, json=payload, timeout=15)
     if res.status_code == 200:
-        print("[LINE 通知] 已成功發送雙戰情室圖卡！")
+        print("[LINE 通知] 已成功發送今日雙戰情室圖卡！")
     else:
         print(f"[LINE 失敗] 狀態碼：{res.status_code}，錯誤：{res.text}")
 
