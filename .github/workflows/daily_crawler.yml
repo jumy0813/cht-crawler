@@ -24,9 +24,9 @@ jobs:
       - name: 3. 安裝中文字型與爬蟲繪圖套件
         run: |
           sudo apt-get update && sudo apt-get install -y fonts-noto-cjk
-          pip install requests beautifulsoup4 pandas lxml matplotlib duckduckgo-search
+          pip install requests beautifulsoup4 pandas lxml matplotlib
 
-      - name: 4. 執行雙專案爬蟲並產生四張戰情圖卡
+      - name: 4. 執行三專案爬蟲並產生六張戰情圖卡
         env:
           LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
@@ -34,19 +34,22 @@ jobs:
           GITHUB_BRANCH: ${{ github.ref_name }}
         run: python all_in_one.py --step crawl_and_plot
 
-      - name: 5. 將兩份 CSV 與四張戰情圖卡存回 GitHub 倉庫
+      - name: 5. 將三份 CSV 與六張戰情圖卡存回 GitHub 倉庫
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
           [ -f cht_all_platforms.csv ] && git add cht_all_platforms.csv
           [ -f cht_lottery_all_platforms.csv ] && git add cht_lottery_all_platforms.csv
+          [ -f cht_threads_all_platforms.csv ] && git add cht_threads_all_platforms.csv
           [ -f dashboard.png ] && git add dashboard.png
           [ -f alert_card.png ] && git add alert_card.png
           [ -f dashboard_lottery.png ] && git add dashboard_lottery.png
           [ -f alert_card_lottery.png ] && git add alert_card_lottery.png
-          git diff --quiet && git diff --staged --quiet || (git commit -m "自動更新中華電信與中華電信抽獎雙專案資料與四張圖卡" && git push)
+          [ -f dashboard_threads.png ] && git add dashboard_threads.png
+          [ -f alert_card_threads.png ] && git add alert_card_threads.png
+          git diff --quiet && git diff --staged --quiet || (git commit -m "自動更新中華電信、抽獎資安與Threads三專案資料與六張圖卡" && git push)
 
-      - name: 6. 發送包含兩份快報與四張圖卡的 LINE 通知
+      - name: 6. 發送包含三份快報與六張圖卡的 LINE 通知
         env:
           LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
