@@ -124,8 +124,8 @@ PROFILES = [
         "news_query": "",
         "rss_social_targets": [],
         "brave_threads_queries": [
-            '"中華電信" (site:threads.com OR site:threads.net)',
-            '("中華電信" OR "種花" OR "CHT") ("外洩" OR "個資" OR "抽獎" OR "斷線" OR "訊號") (site:threads.com OR site:threads.net)',
+            "中華電信 site:threads.com",
+            "中華電信 site:threads.net",
         ],
     },
 ]
@@ -334,7 +334,6 @@ def parse_to_tw_datetime(date_str):
     s = str(date_str).strip()
     tw_tz = timezone(timedelta(hours=8))
 
-    # 支援 Brave Search API 回傳的 ISO 8601 時間格式 (例如 2026-12-01T02:15:00)
     try:
         dt_iso = datetime.fromisoformat(s.replace("Z", "+00:00"))
         if dt_iso.tzinfo is None:
@@ -705,7 +704,7 @@ def strip_html_tags(raw_text):
 
 
 def fetch_brave_threads(queries, profile, max_results_per_query=20):
-    """透過 Brave Search API 抓取 Threads (threads.com / threads.net)，時間範圍鎖定 48 小時內"""
+    """透過 Brave Search API 抓取 Threads (threads.com / threads.net)"""
     api_key = BRAVE_CONFIG["api_key"]
     if not api_key:
         print("[Threads Brave API] 尚未設定 BRAVE_API_KEY，略過抓取。")
@@ -725,7 +724,7 @@ def fetch_brave_threads(queries, profile, max_results_per_query=20):
         params = {
             "q": q,
             "count": min(max_results_per_query, 20),
-            "freshness": "pw",  # 先取最近 7 天索引，下方再精確過濾 48 小時
+            "search_lang": "zh-hant",
         }
         try:
             res = requests.get(url, headers=headers, params=params, timeout=12)
@@ -749,7 +748,6 @@ def fetch_brave_threads(queries, profile, max_results_per_query=20):
                 desc = strip_html_tags(item.get("description", "")).replace("\n", " ")
                 page_age = str(item.get("page_age", "")).strip()
 
-                # 針對 Threads (脆) 單獨鎖定 48 小時內（若 API 有回傳 page_age 則精確比對）
                 if page_age and not is_recent_article(page_age, max_hours=48):
                     continue
 
@@ -781,7 +779,7 @@ def fetch_brave_threads(queries, profile, max_results_per_query=20):
                     "文章連結": link,
                     "內文摘要": desc[:800] if desc else "（請點擊連結查看完整脆文）",
                 })
-            time.sleep(1.1)  # 遵守 Brave 免費方案每秒 1 次查詢速率限制
+            time.sleep(1.1)
         except Exception as e:
             print(f"[Threads Brave API] 查詢「{q}」發生例外錯誤: {e}")
 
