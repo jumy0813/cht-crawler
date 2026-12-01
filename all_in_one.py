@@ -334,14 +334,24 @@ def parse_to_tw_datetime(date_str):
     s = str(date_str).strip()
     tw_tz = timezone(timedelta(hours=8))
 
+    # 1. 本地台灣時間字串 (YYYY-MM-DD HH:MM:SS) 必須最先比對，防止被誤加 8 小時
     try:
-        dt_iso = datetime.fromisoformat(s.replace("Z", "+00:00"))
-        if dt_iso.tzinfo is None:
-            dt_iso = dt_iso.replace(tzinfo=timezone.utc)
-        return dt_iso.astimezone(tw_tz)
+        dt_naive = datetime.strptime(s, "%Y-%m-%d %H:%M:%S")
+        return dt_naive.replace(tzinfo=tw_tz)
     except Exception:
         pass
 
+    # 2. ISO 8601 格式 (含 T，例如 Brave API 的 2026-12-01T02:15:00Z)
+    if "T" in s:
+        try:
+            dt_iso = datetime.fromisoformat(s.replace("Z", "+00:00"))
+            if dt_iso.tzinfo is None:
+                dt_iso = dt_iso.replace(tzinfo=timezone.utc)
+            return dt_iso.astimezone(tw_tz)
+        except Exception:
+            pass
+
+    # 3. RSS 標準時間格式
     try:
         dt = parsedate_to_datetime(s)
         if dt.tzinfo is None:
@@ -350,14 +360,9 @@ def parse_to_tw_datetime(date_str):
     except Exception:
         pass
 
+    # 4. PTT 時間格式
     try:
         dt_naive = datetime.strptime(s, "%a %b %d %H:%M:%S %Y")
-        return dt_naive.replace(tzinfo=tw_tz)
-    except Exception:
-        pass
-
-    try:
-        dt_naive = datetime.strptime(s, "%Y-%m-%d %H:%M:%S")
         return dt_naive.replace(tzinfo=tw_tz)
     except Exception:
         pass
@@ -714,7 +719,6 @@ def extract_threads_snippet_date(text):
     tw_tz = timezone(timedelta(hours=8))
     now_tw = get_tw_now()
 
-    # 1. 匹配 Threads 常見內嵌日期格式：MM/DD/YY (例如 03/25/25 或 12/01/26)
     m_mdy = re.search(r"(?<!\d)(\d{2})/(\d{2})/(\d{2})(?!\d)", text)
     if m_mdy:
         mm, dd, yy = int(m_mdy.group(1)), int(m_mdy.group(2)), int(m_mdy.group(3))
@@ -724,7 +728,6 @@ def extract_threads_snippet_date(text):
         except ValueError:
             pass
 
-    # 2. 匹配 YYYY/MM/DD 或 YYYY-MM-DD
     m_ymd = re.search(r"(?<!\d)(20\d{2})[/-](\d{1,2})[/-](\d{1,2})(?!\d)", text)
     if m_ymd:
         year, mm, dd = int(m_ymd.group(1)), int(m_ymd.group(2)), int(m_ymd.group(3))
@@ -733,7 +736,6 @@ def extract_threads_snippet_date(text):
         except ValueError:
             pass
 
-    # 3. 匹配相對時間（如「12小時前」、「2天前」、「3 days ago」、「2 weeks ago」、「3 months ago」）
     m_mins = re.search(r"(\d+)\s*(?:分鐘前|mins?\s*ago|minutes?\s*ago)", text, re.IGNORECASE)
     if m_mins:
         return now_tw - timedelta(minutes=int(m_mins.group(1)))
@@ -758,7 +760,7 @@ def extract_threads_snippet_date(text):
 
 
 def fetch_brave_threads(queries, profile, max_results_per_query=20):
-    """透過 Brave Search API 抓取 Threads (threads.com / threads.net)，嚴格過濾 48 小時內"""
+    """透過 Brave Search API 抓取 Threads 單一貼文 (/post/)，嚴格過濾 48 小時內"""
     api_key = BRAVE_CONFIG["api_key"]
     if not api_key:
         print("[Threads Brave API] 尚未設定 BRAVE_API_KEY，略過抓取。")
@@ -801,7 +803,8 @@ def fetch_brave_threads(queries, profile, max_results_per_query=20):
                 link = clean_threads_url(raw_url)
                 if not link or link in seen_links:
                     continue
-                if "threads.net" not in link and "threads.com" not in link:
+                # 只收錄真實 Threads 貼文 (/post/)，排除 /search 等搜尋結果頁
+                if ("threads.net" not in link and "threads.com" not in link) or "/post/" not in link:
                     continue
                 seen_links.add(link)
 
@@ -813,13 +816,12 @@ def fetch_brave_threads(queries, profile, max_results_per_query=20):
                     f"{page_age} {raw_title} {desc}"
                 )
 
-                # 嚴格擋掉完全無法判定發布日期的庫存舊文，避免 2025 舊文被套用當下時間
                 if dt_parsed is None:
-                    print(f"[Threads 無日期略過] 標題：{raw_title[:35]} | 摘要：{desc[:45]}")
+                    print(f"[Threads 無日期略過] 標題：{raw_title[:35]}")
                     continue
 
                 age_hours = (now_tw - dt_parsed).total_seconds() / 3600
-                if age_hours > 48:
+                if age_hours > 48 or age_hours < -0.5:
                     print(f"[Threads 舊文略過] {dt_parsed.strftime('%Y-%m-%d %H:%M')} | {raw_title[:35]}")
                     continue
 
@@ -830,7 +832,7 @@ def fetch_brave_threads(queries, profile, max_results_per_query=20):
                     profile.get("topic_must_contain", []),
                     profile.get("allow_lottery_words", False),
                 ):
-                    print(f"[Threads 關鍵字略過] 標題：{raw_title[:35]} | 摘要：{desc[:45]}")
+                    print(f"[Threads 關鍵字略過] 標題：{raw_title[:35]}")
                     continue
 
                 author_clean = re.sub(r"\s*[•|·-]\s*Threads.*$", "", raw_title).strip()
@@ -1090,11 +1092,17 @@ def run_single_profile_crawl(profile):
                     df_old["抓取時間"].astype(str).str.startswith(today_prefix)
                     & df_old["主題分類"].astype(str).str.contains(valid_cats, na=False)
                 ]
+                # 自動清理 Threads 舊版殘留的非 /post/ 網址或無真實日期（發布時間==抓取時間）的歷史舊文
+                if profile["id"] == "threads" and not df_old_today.empty:
+                    df_old_today = df_old_today[
+                        df_old_today["文章連結"].astype(str).str.contains("/post/", na=False)
+                        & (df_old_today["發布時間"].astype(str) != df_old_today["抓取時間"].astype(str))
+                    ]
                 if not df_old_today.empty:
                     use_old_data = True
                     df_old = df_old_today
                 else:
-                    print(f"[{keyword} 每日重置] 自動清空過期資料，建立全新今日戰情！")
+                    print(f"[{keyword} 自動重置] 已自動清空過期或舊版殘留資料！")
         except Exception as e:
             print(f"[{keyword} 每日重置] 讀取舊檔異常：{e}")
 
@@ -1130,7 +1138,7 @@ def run_single_profile_crawl(profile):
     last_1h_rows = []
     for _, row in df_final.iterrows():
         dt = parse_to_tw_datetime(row.get("發布時間")) or parse_to_tw_datetime(row.get("抓取時間"))
-        if dt and dt >= cutoff_1h:
+        if dt and cutoff_1h <= dt <= (now_dt + timedelta(minutes=10)):
             last_1h_rows.append(row)
     df_1h = pd.DataFrame(last_1h_rows) if last_1h_rows else pd.DataFrame(columns=column_order)
 
