@@ -30,7 +30,7 @@ jobs:
         env:
           LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
-          SERPER_API_KEY: ${{ secrets.SERPER_API_KEY }}
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           GITHUB_REPO: ${{ github.repository }}
           GITHUB_BRANCH: ${{ github.ref_name }}
         run: python all_in_one.py --step crawl_and_plot
