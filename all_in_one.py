@@ -27,10 +27,9 @@ LINE_CONFIG = {
 
 APIFY_CONFIG = {
     "token": os.environ.get("APIFY_TOKEN", "").strip(),
-    # 已查證實際存在且支援關鍵字最新排序、按篇計費的 Threads 爬蟲
     "actor_id": os.environ.get("APIFY_THREADS_ACTOR_ID", "automation-lab~threads-scraper").strip(),
-    # 單次抓取上限（設 15 篇可確保扣除媒體帳號後仍有個人貼文，並控制在 $5 免費額度內）
-    "max_items_per_query": 15,
+    # 單次抓取上限 30 篇，確保 14～48 小時內的個人脆文不會被擠掉
+    "max_items_per_query": 30,
 }
 
 # 自動過濾新聞媒體與系統機器人帳號，確保推播聚焦在「一般個人網友貼文」
@@ -741,9 +740,15 @@ def strip_html_tags(raw_text):
 
 
 def clean_threads_url(url):
-    """移除 Threads 貼文 ID 後方冗長的中文 URL 編碼，只保留乾淨短網址"""
-    m = re.match(r"(https?://(?:www\.)?threads\.(?:com|net)/@[^/]+/post/[A-Za-z0-9_-]+)", url)
+    """移除 Threads 貼文 ID 後方冗長的中文 URL 編碼，同時相容 /post/ 與 /t/ 短網址"""
+    m = re.match(r"(https?://(?:www\.)?threads\.(?:com|net)/(?:@[^/]+/post|t)/[A-Za-z0-9_-]+)", url)
     return m.group(1) if m else url
+
+
+def is_valid_threads_post_url(url):
+    """確認為 Threads 單一貼文網址（支援 /post/ 與 /t/ 兩種官方格式）"""
+    u = str(url or "")
+    return ("threads.net" in u or "threads.com" in u) and ("/post/" in u or "/t/" in u)
 
 
 def is_media_threads_account(username):
@@ -798,11 +803,13 @@ def extract_apify_threads_fields(item):
         or ""
     )
     code = item.get("code") or item.get("post_code") or post_obj.get("code") or item.get("shortCode") or ""
-    if not raw_url and username and code:
-        raw_url = f"https://www.threads.com/@{username}/post/{code}"
+    if not raw_url and code:
+        if username:
+            raw_url = f"https://www.threads.com/@{username}/post/{code}"
+        else:
+            raw_url = f"https://www.threads.com/t/{code}"
     link = clean_threads_url(str(raw_url).strip())
 
-    # 如果 username 為空但網址有 /@xxx/post/，自動從網址還原作者帳號
     if not username and link:
         m_user = re.search(r"threads\.(?:com|net)/@([^/]+)/post/", link)
         if m_user:
@@ -849,7 +856,6 @@ def fetch_apify_threads(queries, profile):
     seen_links = set()
     quota_warning = ""
 
-    # 對應 automation-lab~threads-scraper 官方 search 模式輸入格式
     payload = {
         "mode": "search",
         "searchQueries": queries,
@@ -893,7 +899,8 @@ def fetch_apify_threads(queries, profile):
             username, text, link, dt_parsed = extract_apify_threads_fields(item)
             if not link or link in seen_links:
                 continue
-            if ("threads.net" not in link and "threads.com" not in link) or "/post/" not in link:
+            if not is_valid_threads_post_url(link):
+                print(f"[Threads 略過非貼文網址] {link}")
                 continue
 
             if profile.get("exclude_media_accounts") and is_media_threads_account(username):
@@ -1179,7 +1186,7 @@ def run_single_profile_crawl(profile):
                 ]
                 if profile["id"] == "threads" and not df_old_today.empty:
                     df_old_today = df_old_today[
-                        df_old_today["文章連結"].astype(str).str.contains("/post/", na=False)
+                        df_old_today["文章連結"].astype(str).str.contains("/post/|/t/", na=False)
                     ]
                     if profile.get("exclude_media_accounts"):
                         media_pat = "|".join(re.escape(k) for k in MEDIA_HANDLE_KEYWORDS)
