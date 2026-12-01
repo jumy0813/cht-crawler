@@ -1,3 +1,4 @@
+import base64
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -45,7 +46,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOTTERY_TOPIC_TERMS = [
     "抽獎", "個資外洩", "個資事件", "資安事件", "未授權存取", "駭客攻擊",
     "123262", "0911517964", "簡訊", "抽獎活動", "贈獎活動", "求償", "賠償",
-    "個資", "資安", "贈獎", "外洩",
+    "補償", "個資法", "4.6萬", "個資", "資安", "贈獎", "外洩",
 ]
 
 PROFILES = [
@@ -90,16 +91,17 @@ PROFILES = [
         "news_query": (
             '("中華電信抽獎" OR "中華電信個資外洩" OR "中華電信個資事件" OR "中華電信資安事件"'
             ' OR "中華電信未授權存取" OR "中華電信駭客攻擊" OR "中華電信123262" OR "中華電信0911517964"'
-            ' OR "中華電信簡訊" OR "中華電信抽獎活動" OR "中華電信贈獎活動" OR "中華電信求償" OR "中華電信賠償")'
+            ' OR "中華電信簡訊" OR "中華電信抽獎活動" OR "中華電信贈獎活動" OR "中華電信求償"'
+            ' OR "中華電信賠償" OR "中華電信補償")'
         ),
         "rss_social_targets": [
             (
                 "Dcard",
-                '("中華電信抽獎" OR "中華電信個資" OR "中華電信資安" OR "123262" OR "0911517964" OR "中華電信簡訊" OR "中華電信求償" OR "中華電信賠償") site:dcard.tw',
+                '("中華電信抽獎" OR "中華電信個資" OR "中華電信資安" OR "123262" OR "0911517964" OR "中華電信簡訊" OR "中華電信求償" OR "中華電信賠償" OR "中華電信補償") site:dcard.tw',
             ),
             (
                 "Mobile01",
-                '("中華電信抽獎" OR "中華電信個資" OR "中華電信資安" OR "123262" OR "0911517964" OR "中華電信簡訊" OR "中華電信求償" OR "中華電信賠償") site:mobile01.com',
+                '("中華電信抽獎" OR "中華電信個資" OR "中華電信資安" OR "123262" OR "0911517964" OR "中華電信簡訊" OR "中華電信求償" OR "中華電信賠償" OR "中華電信補償") site:mobile01.com',
             ),
         ],
         "bing_threads_queries": [],
@@ -111,7 +113,7 @@ PROFILES = [
         "dash_img": "dashboard_threads.png",
         "alert_img": "alert_card_threads.png",
         "state_file": os.path.join(BASE_DIR, "last_run_state_threads.json"),
-        "must_contain": ["中華電信", "中華電", "hinet", "光世代", "123262", "0911517964"],
+        "must_contain": ["中華電信", "中華電", "種花", "cht", "hinet", "光世代", "123262", "0911517964"],
         "topic_must_contain": [],
         "allow_lottery_words": True,
         "show_all_in_line": True,
@@ -119,10 +121,10 @@ PROFILES = [
         "news_query": "",
         "rss_social_targets": [],
         "bing_threads_queries": [
-            "中華電信 site:threads.net",
             "中華電信 site:threads.com",
-            "中華電信 斷線 OR 訊號 OR 抽獎 OR 個資 site:threads.net",
-            "中華電信 斷線 OR 訊號 OR 抽獎 OR 個資 site:threads.com",
+            "中華電信 site:threads.net",
+            "中華電信 外洩 OR 個資 OR 抽獎 OR 斷線 site:threads.com",
+            "中華電信 外洩 OR 個資 OR 抽獎 OR 斷線 site:threads.net",
         ],
     },
 ]
@@ -136,7 +138,8 @@ CATEGORY_KEYWORDS = {
         "中華電信未授權存取", "中華電信駭客攻擊", "中華電信123262", "中華電信0911517964",
         "中華電信簡訊", "中華電信抽獎活動", "中華電信贈獎活動", "中華電信求償", "中華電信賠償",
         "個資外洩", "個資事件", "資安事件", "未授權存取", "駭客攻擊", "駭客",
-        "123262", "0911517964", "抽獎活動", "贈獎活動", "求償", "賠償", "抽獎",
+        "123262", "0911517964", "抽獎活動", "贈獎活動", "求償", "賠償", "補償",
+        "個資法", "4.6萬", "外洩", "抽獎",
     ],
     "區域/骨幹斷網": [
         "斷線", "斷網", "沒訊號", "無訊號", "網速慢", "很慢", "變慢", "卡頓",
@@ -260,7 +263,7 @@ SERVICE_KEYWORDS = {
     "抽獎/個資/簡訊事件": [
         "中華電信抽獎", "個資外洩", "個資事件", "資安事件", "未授權存取", "駭客攻擊",
         "123262", "0911517964", "中華電信簡訊", "抽獎活動", "贈獎活動", "求償", "賠償",
-        "抽獎", "個資", "資安",
+        "補償", "個資法", "外洩", "抽獎", "個資", "資安",
     ],
     "光世代/固網": ["光世代", "固網", "寬頻", "小烏龜", "數據機", "wifi", "家裡網路", "家用", "光纖", "pppoe"],
     "行動網路(4G/5G)": ["行動", "5g", "4g", "手機網路", "門號", "基地台", "訊號", "volte", "漫遊", "無法撥出"],
@@ -685,8 +688,26 @@ def matches_profile_rules(text_lower, must_contain_kws, topic_must_contain_kws, 
     return True
 
 
+def decode_bing_redirect_url(bing_url):
+    """將 Bing RSS 的 ck/a 追蹤轉址還原為原始 Threads 網址"""
+    if "bing.com/ck/a" not in bing_url:
+        return bing_url
+    try:
+        parsed = urllib.parse.urlparse(bing_url)
+        u_param = urllib.parse.parse_qs(parsed.query).get("u", [""])[0]
+        if u_param.startswith("a1"):
+            b64_str = u_param[2:]
+            b64_str += "=" * ((4 - len(b64_str) % 4) % 4)
+            decoded = base64.urlsafe_b64decode(b64_str).decode("utf-8", errors="ignore")
+            if decoded.startswith("http"):
+                return decoded
+    except Exception:
+        pass
+    return bing_url
+
+
 def fetch_bing_rss_threads(queries, profile, max_results_per_query=15):
-    """透過微軟 Bing 網頁搜尋 RSS 抓取 Threads (threads.net / threads.com)，時間範圍為 48 小時內"""
+    """透過微軟 Bing 網頁搜尋 RSS 抓取 Threads (threads.net / threads.com)，支援轉址還原與 48 小時過濾"""
     results = []
     seen_links = set()
 
@@ -701,9 +722,11 @@ def fetch_bing_rss_threads(queries, profile, max_results_per_query=15):
 
             soup = BeautifulSoup(res.content, "xml")
             items = soup.find_all("item")
+            print(f"[Threads Bing RSS] 查詢「{q}」原始取得 {len(items)} 筆項目")
 
             for item in items[:max_results_per_query]:
-                link = item.link.text.strip() if item.link else ""
+                raw_link = item.link.text.strip() if item.link else ""
+                link = decode_bing_redirect_url(raw_link)
                 if not link or link in seen_links:
                     continue
                 if "threads.net" not in link and "threads.com" not in link:
@@ -714,17 +737,17 @@ def fetch_bing_rss_threads(queries, profile, max_results_per_query=15):
                 desc = item.description.text.replace("\n", " ").strip() if item.description else ""
                 pub_date = item.pubDate.text.strip() if item.pubDate else ""
 
-                # 針對 Threads (脆) 設定為 48 小時內
                 if pub_date and not is_recent_article(pub_date, max_hours=48):
                     continue
 
-                combined_lower = f"{raw_title} {desc}".lower()
+                combined_lower = f"{raw_title} {desc} {link}".lower()
                 if not matches_profile_rules(
                     combined_lower,
                     profile["must_contain"],
                     profile.get("topic_must_contain", []),
                     profile.get("allow_lottery_words", False),
                 ):
+                    print(f"[Threads 過濾略過] 標題：{raw_title[:30]} | 摘要：{desc[:40]}")
                     continue
 
                 author_clean = re.sub(r"\s*[•|·-]\s*Threads.*$", "", raw_title).strip()
@@ -748,7 +771,7 @@ def fetch_bing_rss_threads(queries, profile, max_results_per_query=15):
         except Exception as e:
             print(f"[Threads Bing RSS] 查詢 {q} 發生錯誤: {e}")
 
-    print(f"[Threads Bing RSS] 成功檢索並通過過濾 {len(results)} 則脆文。")
+    print(f"[Threads Bing RSS] 最終通過過濾 {len(results)} 則脆文。")
     return results
 
 
@@ -1007,6 +1030,9 @@ def run_single_profile_crawl(profile):
 
     df_final = df_final[column_order]
     df_final.to_csv(output_file, index=False, encoding="utf-8-sig")
+
+    platform_breakdown = df_final["平台分類"].value_counts().to_dict() if not df_final.empty else {}
+    print(f"[{keyword} 統計] 本次新抓：{len(df_filtered)} 篇｜今日累積：{len(df_final)} 篇｜平台分佈：{platform_breakdown}")
 
     alert_articles = (
         df_filtered[df_filtered["主題分類"].str.contains(
