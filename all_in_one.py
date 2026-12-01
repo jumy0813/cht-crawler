@@ -9,6 +9,7 @@ import textwrap
 import time
 import urllib.parse
 from bs4 import BeautifulSoup
+from duckduckgo_search import DDGS
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.font_manager as fm
@@ -64,10 +65,13 @@ PROFILES = [
             ("MOD", "PTT MOD影視", "", 1, False),
         ],
         "news_query": "中華電信 (斷線 OR 故障 OR 異常 OR 塞車 OR 訊號 OR 系統)",
-        "social_targets": [
+        "rss_social_targets": [
             ("Dcard", "中華電信 site:dcard.tw"),
-            ("Threads", "中華電信 site:threads.net"),
             ("Mobile01", "中華電信 site:mobile01.com"),
+        ],
+        "threads_queries": [
+            "中華電信 site:threads.net",
+            "中華電信 site:threads.com",
         ],
     },
     {
@@ -89,19 +93,21 @@ PROFILES = [
             ' OR "中華電信未授權存取" OR "中華電信駭客攻擊" OR "中華電信123262" OR "中華電信0911517964"'
             ' OR "中華電信簡訊" OR "中華電信抽獎活動" OR "中華電信贈獎活動" OR "中華電信求償" OR "中華電信賠償")'
         ),
-        "social_targets": [
+        "rss_social_targets": [
             (
                 "Dcard",
                 '("中華電信抽獎" OR "中華電信個資" OR "中華電信資安" OR "123262" OR "0911517964" OR "中華電信簡訊" OR "中華電信求償" OR "中華電信賠償") site:dcard.tw',
             ),
             (
-                "Threads",
-                '("中華電信抽獎" OR "中華電信個資" OR "中華電信資安" OR "123262" OR "0911517964" OR "中華電信簡訊" OR "中華電信求償" OR "中華電信賠償") site:threads.net',
-            ),
-            (
                 "Mobile01",
                 '("中華電信抽獎" OR "中華電信個資" OR "中華電信資安" OR "123262" OR "0911517964" OR "中華電信簡訊" OR "中華電信求償" OR "中華電信賠償") site:mobile01.com',
             ),
+        ],
+        "threads_queries": [
+            "中華電信 抽獎 site:threads.net",
+            "中華電信 抽獎 site:threads.com",
+            "中華電信 個資 site:threads.net",
+            "中華電信 簡訊 site:threads.net",
         ],
     },
 ]
@@ -402,7 +408,6 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword, 
     now_str = now_dt.strftime("%Y-%m-%d %H:%M")
     today_date_str = now_dt.strftime("%Y-%m-%d")
 
-    # 圖卡 1：數據總覽
     fig1 = plt.figure(figsize=(12, 6.8), dpi=160, facecolor=bg_color)
     fig1.suptitle(
         f"{title_prefix}【{keyword}】客服爆量歸因戰情室（圖 1/2）",
@@ -512,7 +517,6 @@ def generate_dashboards(df_all, new_count, alert_count, last_1h_count, keyword, 
     plt.savefig(dash_img_path, bbox_inches="tight", facecolor=fig1.get_facecolor())
     plt.close(fig1)
 
-    # 圖卡 2：異常熱點與時間軸
     fig2 = plt.figure(figsize=(11, 7.6), dpi=160, facecolor=bg_color)
     fig2.suptitle(
         f"🚨 【{keyword}】進線異常熱點與即時時間軸（圖 2/2）",
@@ -650,15 +654,12 @@ def classify_article(title, content=""):
 
 
 def matches_profile_rules(text_lower, must_contain_kws, topic_must_contain_kws, allow_lottery_words=False):
-    # 1. 必須包含核心關鍵字（例如中華電信、123262、0911517964）
     if must_contain_kws and not any(kw.lower() in text_lower for kw in must_contain_kws):
         return False
 
-    # 2. 若有指定二次主題條件（例如抽獎/個資/資安/簡訊/求償），必須至少命中一項
     if topic_must_contain_kws and not any(kw.lower() in text_lower for kw in topic_must_contain_kws):
         return False
 
-    # 3. 雜訊過濾（一般專案過濾「抽獎」，抽獎專案放行「抽獎」）
     noise_list = list(BASE_NOISE_KEYWORDS)
     if not allow_lottery_words:
         noise_list.append("抽獎")
@@ -667,6 +668,66 @@ def matches_profile_rules(text_lower, must_contain_kws, topic_must_contain_kws, 
         return False
 
     return True
+
+
+def fetch_threads_ddg(queries, profile, max_results_per_query=10):
+    """透過 DuckDuckGo 搜尋引擎免金鑰抓取 Threads (threads.net / threads.com)"""
+    results = []
+    seen_links = set()
+
+    try:
+        with DDGS() as ddgs:
+            for q in queries:
+                try:
+                    # timelimit="w" 抓過去一週內被收錄的貼文，抵銷 Threads 索引延遲
+                    hits = list(ddgs.text(q, region="tw-tzh", timelimit="w", max_results=max_results_per_query))
+                    for item in hits:
+                        link = str(item.get("href", "")).strip()
+                        if not link or link in seen_links:
+                            continue
+                        if "threads.net" not in link and "threads.com" not in link:
+                            continue
+                        seen_links.add(link)
+
+                        raw_title = str(item.get("title", "")).strip()
+                        body = str(item.get("body", "")).replace("\n", " ").strip()
+                        combined_lower = f"{raw_title} {body}".lower()
+
+                        if not matches_profile_rules(
+                            combined_lower,
+                            profile["must_contain"],
+                            profile.get("topic_must_contain", []),
+                            profile.get("allow_lottery_words", False),
+                        ):
+                            continue
+
+                        author_clean = re.sub(r"\s*[•|·-]\s*Threads.*$", "", raw_title).strip()
+                        clean_body_preview = re.sub(
+                            r"^\d+\s*(?:小時|天|分鐘|hours?|days?|mins?)\s*(?:前|ago)\s*[—-]?\s*", "", body
+                        ).strip()
+                        display_title = f"{author_clean}：{clean_body_preview}" if clean_body_preview else author_clean
+
+                        category = classify_article(display_title, body)
+                        now_str = get_tw_now().strftime("%Y-%m-%d %H:%M:%S")
+
+                        results.append({
+                            "抓取時間": now_str,
+                            "主題分類": category,
+                            "平台分類": "Threads (脆)",
+                            "來源網站": "Threads",
+                            "文章標題": display_title[:120],
+                            "發布時間": now_str,
+                            "文章連結": link,
+                            "內文摘要": body[:800] if body else "（請點擊連結查看完整脆文）",
+                        })
+                    time.sleep(1.2)
+                except Exception as q_err:
+                    print(f"[Threads DDG 單次查詢略過] {q} -> {q_err}")
+    except Exception as e:
+        print(f"[Threads DDG] 初始化或搜尋發生錯誤: {e}")
+
+    print(f"[Threads DDG] 成功檢索並通過過濾 {len(results)} 則脆文。")
+    return results
 
 
 def fetch_google_rss(query, platform_label, profile, max_results=20):
@@ -871,9 +932,12 @@ def run_single_profile_crawl(profile):
 
     new_data.extend(fetch_google_rss(profile["news_query"], "新聞媒體", profile, max_results=20))
 
-    for platform_name, search_query in profile["social_targets"]:
+    for platform_name, search_query in profile["rss_social_targets"]:
         new_data.extend(fetch_google_rss(search_query, platform_name, profile, max_results=20))
         time.sleep(0.8)
+
+    if profile.get("threads_queries"):
+        new_data.extend(fetch_threads_ddg(profile["threads_queries"], profile, max_results_per_query=10))
 
     column_order = [
         "抓取時間", "主題分類", "平台分類", "來源網站",
