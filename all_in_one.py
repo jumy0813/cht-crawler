@@ -720,7 +720,6 @@ def extract_threads_snippet_date(text):
         mm, dd, yy = int(m_mdy.group(1)), int(m_mdy.group(2)), int(m_mdy.group(3))
         year = 2000 + yy
         try:
-            # 設為當天 23:59:59，若連當天結束距離現在都超過 48 小時，必為舊文
             return datetime(year, mm, dd, 23, 59, 59, tzinfo=tw_tz)
         except ValueError:
             pass
@@ -747,7 +746,7 @@ def extract_threads_snippet_date(text):
 
 
 def fetch_brave_threads(queries, profile, max_results_per_query=20):
-    """透過 Brave Search API 抓取 Threads (threads.com / threads.net)，嚴格鎖定 48 小時內"""
+    """透過 Brave Search API 抓取 Threads (threads.com / threads.net)，本地嚴格鎖定 48 小時內"""
     api_key = BRAVE_CONFIG["api_key"]
     if not api_key:
         print("[Threads Brave API] 尚未設定 BRAVE_API_KEY，略過抓取。")
@@ -768,7 +767,6 @@ def fetch_brave_threads(queries, profile, max_results_per_query=20):
             "q": q,
             "count": min(max_results_per_query, 20),
             "search_lang": "zh-hant",
-            "freshness": "pw",  # 僅檢索過去 7 天內的索引，先過濾掉去年舊文
         }
         try:
             res = requests.get(url, headers=headers, params=params, timeout=12)
