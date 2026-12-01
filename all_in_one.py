@@ -1,4 +1,3 @@
-import base64
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -18,12 +17,16 @@ import pandas as pd
 import requests
 
 # ==========================================
-# 1. LINE Messaging API 與客服應變設定區
+# 1. LINE Messaging API 與 Brave Search 設定區
 # ==========================================
 LINE_CONFIG = {
     "enabled": True,
     "channel_access_token": os.environ.get("LINE_TOKEN", "").strip(),
     "user_id": os.environ.get("LINE_USER_ID", "").strip(),
+}
+
+BRAVE_CONFIG = {
+    "api_key": os.environ.get("BRAVE_API_KEY", "").strip(),
 }
 
 MAX_ARTICLE_AGE_HOURS = 24
@@ -71,7 +74,7 @@ PROFILES = [
             ("Dcard", "中華電信 site:dcard.tw"),
             ("Mobile01", "中華電信 site:mobile01.com"),
         ],
-        "bing_threads_queries": [],
+        "brave_threads_queries": [],
     },
     {
         "id": "lottery",
@@ -104,7 +107,7 @@ PROFILES = [
                 '("中華電信抽獎" OR "中華電信個資" OR "中華電信資安" OR "123262" OR "0911517964" OR "中華電信簡訊" OR "中華電信求償" OR "中華電信賠償" OR "中華電信補償") site:mobile01.com',
             ),
         ],
-        "bing_threads_queries": [],
+        "brave_threads_queries": [],
     },
     {
         "id": "threads",
@@ -120,11 +123,9 @@ PROFILES = [
         "ptt_targets": [],
         "news_query": "",
         "rss_social_targets": [],
-        "bing_threads_queries": [
-            "中華電信 site:threads.com",
-            "中華電信 site:threads.net",
-            "中華電信 外洩 OR 個資 OR 抽獎 OR 斷線 site:threads.com",
-            "中華電信 外洩 OR 個資 OR 抽獎 OR 斷線 site:threads.net",
+        "brave_threads_queries": [
+            '"中華電信" (site:threads.com OR site:threads.net)',
+            '("中華電信" OR "種花" OR "CHT") ("外洩" OR "個資" OR "抽獎" OR "斷線" OR "訊號") (site:threads.com OR site:threads.net)',
         ],
     },
 ]
@@ -332,6 +333,15 @@ def parse_to_tw_datetime(date_str):
         return None
     s = str(date_str).strip()
     tw_tz = timezone(timedelta(hours=8))
+
+    # 支援 Brave Search API 回傳的 ISO 8601 時間格式 (例如 2026-12-01T02:15:00)
+    try:
+        dt_iso = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt_iso.tzinfo is None:
+            dt_iso = dt_iso.replace(tzinfo=timezone.utc)
+        return dt_iso.astimezone(tw_tz)
+    except Exception:
+        pass
 
     try:
         dt = parsedate_to_datetime(s)
@@ -688,56 +698,59 @@ def matches_profile_rules(text_lower, must_contain_kws, topic_must_contain_kws, 
     return True
 
 
-def decode_bing_redirect_url(bing_url):
-    """將 Bing RSS 的 ck/a 追蹤轉址還原為原始 Threads 網址"""
-    if "bing.com/ck/a" not in bing_url:
-        return bing_url
-    try:
-        parsed = urllib.parse.urlparse(bing_url)
-        u_param = urllib.parse.parse_qs(parsed.query).get("u", [""])[0]
-        if u_param.startswith("a1"):
-            b64_str = u_param[2:]
-            b64_str += "=" * ((4 - len(b64_str) % 4) % 4)
-            decoded = base64.urlsafe_b64decode(b64_str).decode("utf-8", errors="ignore")
-            if decoded.startswith("http"):
-                return decoded
-    except Exception:
-        pass
-    return bing_url
+def strip_html_tags(raw_text):
+    if not raw_text:
+        return ""
+    return BeautifulSoup(str(raw_text), "html.parser").get_text().strip()
 
 
-def fetch_bing_rss_threads(queries, profile, max_results_per_query=15):
-    """透過微軟 Bing 網頁搜尋 RSS 抓取 Threads (threads.net / threads.com)，支援轉址還原與 48 小時過濾"""
+def fetch_brave_threads(queries, profile, max_results_per_query=20):
+    """透過 Brave Search API 抓取 Threads (threads.com / threads.net)，時間範圍鎖定 48 小時內"""
+    api_key = BRAVE_CONFIG["api_key"]
+    if not api_key:
+        print("[Threads Brave API] 尚未設定 BRAVE_API_KEY，略過抓取。")
+        return []
+
+    url = "https://api.search.brave.com/res/v1/web/search"
+    headers = {
+        "Accept": "application/json",
+        "Accept-Encoding": "gzip",
+        "X-Subscription-Token": api_key,
+    }
+
     results = []
     seen_links = set()
 
     for q in queries:
-        encoded_q = urllib.parse.quote(q)
-        url = f"https://www.bing.com/search?q={encoded_q}&format=rss"
+        params = {
+            "q": q,
+            "count": min(max_results_per_query, 20),
+            "freshness": "pw",  # 先取最近 7 天索引，下方再精確過濾 48 小時
+        }
         try:
-            res = requests.get(url, headers=HEADERS, timeout=12)
+            res = requests.get(url, headers=headers, params=params, timeout=12)
             if res.status_code != 200:
-                print(f"[Threads Bing RSS] 查詢 {q} 回傳狀態碼：{res.status_code}")
+                print(f"[Threads Brave API] 查詢「{q}」失敗，狀態碼：{res.status_code}，訊息：{res.text[:200]}")
                 continue
 
-            soup = BeautifulSoup(res.content, "xml")
-            items = soup.find_all("item")
-            print(f"[Threads Bing RSS] 查詢「{q}」原始取得 {len(items)} 筆項目")
+            data = res.json()
+            items = data.get("web", {}).get("results", [])
+            print(f"[Threads Brave API] 查詢「{q}」原始取得 {len(items)} 筆項目")
 
-            for item in items[:max_results_per_query]:
-                raw_link = item.link.text.strip() if item.link else ""
-                link = decode_bing_redirect_url(raw_link)
+            for item in items:
+                link = str(item.get("url", "")).strip()
                 if not link or link in seen_links:
                     continue
                 if "threads.net" not in link and "threads.com" not in link:
                     continue
                 seen_links.add(link)
 
-                raw_title = item.title.text.strip() if item.title else ""
-                desc = item.description.text.replace("\n", " ").strip() if item.description else ""
-                pub_date = item.pubDate.text.strip() if item.pubDate else ""
+                raw_title = strip_html_tags(item.get("title", ""))
+                desc = strip_html_tags(item.get("description", "")).replace("\n", " ")
+                page_age = str(item.get("page_age", "")).strip()
 
-                if pub_date and not is_recent_article(pub_date, max_hours=48):
+                # 針對 Threads (脆) 單獨鎖定 48 小時內（若 API 有回傳 page_age 則精確比對）
+                if page_age and not is_recent_article(page_age, max_hours=48):
                     continue
 
                 combined_lower = f"{raw_title} {desc} {link}".lower()
@@ -751,11 +764,12 @@ def fetch_bing_rss_threads(queries, profile, max_results_per_query=15):
                     continue
 
                 author_clean = re.sub(r"\s*[•|·-]\s*Threads.*$", "", raw_title).strip()
-                clean_desc = re.sub(r"<[^>]+>", "", desc).strip()
-                display_title = f"{author_clean}：{clean_desc}" if clean_desc else author_clean
+                display_title = f"{author_clean}：{desc}" if desc else author_clean
 
-                category = classify_article(display_title, clean_desc)
+                category = classify_article(display_title, desc)
                 now_str = get_tw_now().strftime("%Y-%m-%d %H:%M:%S")
+                dt_parsed = parse_to_tw_datetime(page_age)
+                pub_str = dt_parsed.strftime("%Y-%m-%d %H:%M:%S") if dt_parsed else now_str
 
                 results.append({
                     "抓取時間": now_str,
@@ -763,15 +777,15 @@ def fetch_bing_rss_threads(queries, profile, max_results_per_query=15):
                     "平台分類": "Threads (脆)",
                     "來源網站": "Threads",
                     "文章標題": display_title[:120],
-                    "發布時間": pub_date if pub_date else now_str,
+                    "發布時間": pub_str,
                     "文章連結": link,
-                    "內文摘要": clean_desc[:800] if clean_desc else "（請點擊連結查看完整脆文）",
+                    "內文摘要": desc[:800] if desc else "（請點擊連結查看完整脆文）",
                 })
-            time.sleep(0.8)
+            time.sleep(1.1)  # 遵守 Brave 免費方案每秒 1 次查詢速率限制
         except Exception as e:
-            print(f"[Threads Bing RSS] 查詢 {q} 發生錯誤: {e}")
+            print(f"[Threads Brave API] 查詢「{q}」發生例外錯誤: {e}")
 
-    print(f"[Threads Bing RSS] 最終通過過濾 {len(results)} 則脆文。")
+    print(f"[Threads Brave API] 最終通過過濾 {len(results)} 則脆文。")
     return results
 
 
@@ -982,8 +996,8 @@ def run_single_profile_crawl(profile):
         new_data.extend(fetch_google_rss(search_query, platform_name, profile, max_results=20))
         time.sleep(0.8)
 
-    if profile.get("bing_threads_queries"):
-        new_data.extend(fetch_bing_rss_threads(profile["bing_threads_queries"], profile, max_results_per_query=15))
+    if profile.get("brave_threads_queries"):
+        new_data.extend(fetch_brave_threads(profile["brave_threads_queries"], profile, max_results_per_query=20))
 
     column_order = [
         "抓取時間", "主題分類", "平台分類", "來源網站",
