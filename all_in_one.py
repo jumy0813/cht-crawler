@@ -123,7 +123,6 @@ PROFILES = [
         "ptt_targets": [],
         "news_query": "",
         "rss_social_targets": [],
-        # 合併為單一查詢，每次巡檢只消耗 1 點額度（2,500 點可用超過 1 年）
         "serper_threads_queries": [
             '"中華電信" (site:threads.com OR site:threads.net)',
         ],
@@ -747,7 +746,19 @@ def extract_threads_snippet_date(text):
         except ValueError:
             pass
 
-    # 3. 英文月份格式（例如「Nov 30, 2026」）
+    # 3. 中文月日格式（無年份，例如「11月30日」）
+    m_zh_md = re.search(r"(?<!\d)(\d{1,2})\s*月\s*(\d{1,2})\s*日", text)
+    if m_zh_md:
+        mm, dd = int(m_zh_md.group(1)), int(m_zh_md.group(2))
+        try:
+            dt_md = datetime(now_tw.year, mm, dd, 23, 59, 59, tzinfo=tw_tz)
+            if dt_md > now_tw + timedelta(days=2):
+                dt_md = dt_md.replace(year=now_tw.year - 1)
+            return dt_md
+        except ValueError:
+            pass
+
+    # 4. 英文月份格式（例如「Nov 30, 2026」）
     m_en_date = re.search(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2}),\s*(20\d{2})\b", text)
     if m_en_date:
         try:
@@ -756,7 +767,7 @@ def extract_threads_snippet_date(text):
         except ValueError:
             pass
 
-    # 4. MM/DD/YY (Threads 摘要常見，例如 03/25/25)
+    # 5. MM/DD/YY (Threads 摘要常見，例如 03/25/25)
     m_mdy = re.search(r"(?<!\d)(\d{2})/(\d{2})/(\d{2})(?!\d)", text)
     if m_mdy:
         mm, dd, yy = int(m_mdy.group(1)), int(m_mdy.group(2)), int(m_mdy.group(3))
@@ -765,7 +776,7 @@ def extract_threads_snippet_date(text):
         except ValueError:
             pass
 
-    # 5. YYYY/MM/DD 或 YYYY-MM-DD
+    # 6. YYYY/MM/DD 或 YYYY-MM-DD
     m_ymd = re.search(r"(?<!\d)(20\d{2})[/-](\d{1,2})[/-](\d{1,2})(?!\d)", text)
     if m_ymd:
         try:
@@ -779,8 +790,8 @@ def extract_threads_snippet_date(text):
     return None
 
 
-def fetch_serper_threads(queries, profile, max_results_per_query=20):
-    """透過 Serper.dev（Google 台灣即時搜尋）抓取 48 小時內 Threads 脆文，並偵測額度見底"""
+def fetch_serper_threads(queries, profile, max_results_per_query=10):
+    """透過 Serper.dev（Google 台灣即時搜尋）抓取 48 小時內 Threads 脆文，並精準偵測額度見底"""
     api_key = SERPER_CONFIG["api_key"]
     if not api_key:
         msg = "尚未設定 SERPER_API_KEY，無法抓取 Threads 脆文。請至 GitHub Secrets 補填金鑰。"
@@ -803,17 +814,19 @@ def fetch_serper_threads(queries, profile, max_results_per_query=20):
             "q": q,
             "gl": "tw",
             "hl": "zh-tw",
-            "num": min(max_results_per_query, 20),
-            "tbs": "qdr:d2",  # Google 原生 48 小時（過去 2 天）過濾
+            "num": min(max_results_per_query, 10),  # num=10 每次只消耗 1 點額度
+            "tbs": "qdr:w",  # Serper 官方支援標準值（近 7 天），下方再精確過濾 48 小時
         }
         try:
             res = requests.post(url, headers=headers, json=payload, timeout=15)
             body_lower = res.text.lower()
 
-            # 偵測額度用完或金鑰失效，觸發 LINE 主動提醒
-            if res.status_code in (400, 402, 403, 429) or any(
-                kw in body_lower for kw in ("not enough credits", "quota", "unauthorized", "invalid api key")
-            ):
+            # 僅針對真正的額度用完或金鑰錯誤觸發 LINE 警戒，不誤判一般 400 參數錯誤
+            is_quota_or_key_err = (
+                res.status_code in (401, 402, 403, 429)
+                or any(kw in body_lower for kw in ("not enough credits", "quota", "unauthorized", "invalid api key"))
+            )
+            if is_quota_or_key_err:
                 quota_warning = (
                     f"⚠️ Serper.dev 額度已用完或金鑰失效（HTTP {res.status_code}）！\n"
                     "請用新信箱至 serper.dev 重領 2,500 次免費額度，並更新 GitHub Secrets 的 SERPER_API_KEY。"
@@ -827,7 +840,7 @@ def fetch_serper_threads(queries, profile, max_results_per_query=20):
 
             data = res.json()
             items = data.get("organic", [])
-            print(f"[Threads Serper API] 查詢「{q}」（Google 48h）原始取得 {len(items)} 筆項目")
+            print(f"[Threads Serper API] 查詢「{q}」（Google 近7天→48h過濾）原始取得 {len(items)} 筆項目")
 
             for item in items:
                 raw_url = str(item.get("link", "")).strip()
@@ -1094,7 +1107,7 @@ def run_single_profile_crawl(profile):
 
     if profile.get("serper_threads_queries"):
         serper_rows, api_quota_warning = fetch_serper_threads(
-            profile["serper_threads_queries"], profile, max_results_per_query=20
+            profile["serper_threads_queries"], profile, max_results_per_query=10
         )
         new_data.extend(serper_rows)
 
@@ -1123,7 +1136,6 @@ def run_single_profile_crawl(profile):
                 if profile["id"] == "threads" and not df_old_today.empty:
                     df_old_today = df_old_today[
                         df_old_today["文章連結"].astype(str).str.contains("/post/", na=False)
-                        & (df_old_today["發布時間"].astype(str) != df_old_today["抓取時間"].astype(str))
                     ]
                 if not df_old_today.empty:
                     use_old_data = True
