@@ -27,18 +27,19 @@ LINE_CONFIG = {
 
 APIFY_CONFIG = {
     "token": os.environ.get("APIFY_TOKEN", "").strip(),
-    # Apify API 網址格式需將 "/" 改為 "~"（預設為按篇計費的 Threads 爬蟲）
-    "actor_id": os.environ.get("APIFY_THREADS_ACTOR_ID", "apidojo~threads-scraper").strip(),
-    # 單次抓取上限（設 10 篇可將每月花費控制在 $5 免費額度內）
-    "max_items_per_query": 10,
+    # 已查證實際存在且支援關鍵字最新排序、按篇計費的 Threads 爬蟲
+    "actor_id": os.environ.get("APIFY_THREADS_ACTOR_ID", "automation-lab~threads-scraper").strip(),
+    # 單次抓取上限（設 15 篇可確保扣除媒體帳號後仍有個人貼文，並控制在 $5 免費額度內）
+    "max_items_per_query": 15,
 }
 
-# 自動過濾新聞媒體 Threads 帳號，確保推播聚焦在「一般個人網友貼文」
+# 自動過濾新聞媒體與系統機器人帳號，確保推播聚焦在「一般個人網友貼文」
 MEDIA_HANDLE_KEYWORDS = [
     "news", "ettoday", "setn", "tvbs", "udn", "ltn", "chinatimes",
     "ebc", "ftv", "cts", "ttv", "cna", "storm", "mirror", "nownews",
     "nextapple", "mnewstw", "ptsnews", "bnext", "cw.com", "businessweekly",
     "ctee", "moneyudn", "newtalk", "upmedia", "thenewslens", "twreporter",
+    "meta.ai",
 ]
 
 MAX_ARTICLE_AGE_HOURS = 24
@@ -137,7 +138,6 @@ PROFILES = [
         "ptt_targets": [],
         "news_query": "",
         "rss_social_targets": [],
-        # 每次巡檢僅查 1 組關鍵字並限抓最新 10 篇，省下 $5 每月免費額度
         "apify_threads_queries": [
             "中華電信",
         ],
@@ -348,7 +348,6 @@ def parse_to_tw_datetime(date_val):
         return None
     tw_tz = timezone(timedelta(hours=8))
 
-    # 支援 Apify 回傳的 Unix 時間戳（秒或毫秒）
     if isinstance(date_val, (int, float)):
         try:
             ts = float(date_val)
@@ -748,19 +747,21 @@ def clean_threads_url(url):
 
 
 def is_media_threads_account(username):
-    """判斷是否為新聞媒體 Threads 帳號"""
+    """判斷是否為新聞媒體或系統機器人 Threads 帳號"""
     u = str(username or "").lower().lstrip("@")
     return any(kw in u for kw in MEDIA_HANDLE_KEYWORDS)
 
 
 def extract_apify_threads_fields(item):
-    """相容多款 Apify Threads 爬蟲的 JSON 欄位結構，統一萃取作者、內文、網址與時間"""
+    """相容 automation-lab~threads-scraper 及多款 Apify Threads 爬蟲欄位結構"""
     user_obj = item.get("user") if isinstance(item.get("user"), dict) else {}
     owner_obj = item.get("owner") if isinstance(item.get("owner"), dict) else {}
     post_obj = item.get("post") if isinstance(item.get("post"), dict) else item
 
     username = (
         item.get("username")
+        or item.get("author_username")
+        or item.get("authorUsername")
         or user_obj.get("username")
         or owner_obj.get("username")
         or post_obj.get("username")
@@ -770,7 +771,6 @@ def extract_apify_threads_fields(item):
     )
     username = str(username).strip().lstrip("@")
 
-    # 萃取貼文正文
     caption_val = item.get("caption") or post_obj.get("caption")
     if isinstance(caption_val, dict):
         caption_text = caption_val.get("text", "")
@@ -788,23 +788,30 @@ def extract_apify_threads_fields(item):
     )
     text = strip_html_tags(text).replace("\n", " ").strip()
 
-    # 萃取或組裝貼文網址
     raw_url = (
         item.get("url")
         or item.get("postUrl")
+        or item.get("post_url")
         or item.get("link")
         or item.get("permalink")
         or post_obj.get("url")
         or ""
     )
-    code = item.get("code") or post_obj.get("code") or item.get("shortCode") or ""
+    code = item.get("code") or item.get("post_code") or post_obj.get("code") or item.get("shortCode") or ""
     if not raw_url and username and code:
         raw_url = f"https://www.threads.com/@{username}/post/{code}"
     link = clean_threads_url(str(raw_url).strip())
 
-    # 萃取發文時間
+    # 如果 username 為空但網址有 /@xxx/post/，自動從網址還原作者帳號
+    if not username and link:
+        m_user = re.search(r"threads\.(?:com|net)/@([^/]+)/post/", link)
+        if m_user:
+            username = m_user.group(1)
+
     raw_time = (
-        item.get("taken_at")
+        item.get("postedAt")
+        or item.get("posted_at")
+        or item.get("taken_at")
         or item.get("takenAt")
         or post_obj.get("taken_at")
         or item.get("publishedAt")
@@ -819,7 +826,7 @@ def extract_apify_threads_fields(item):
 
 
 def fetch_apify_threads(queries, profile):
-    """透過 Apify 雲端爬蟲直接抓取 Threads 個人最新貼文（48 小時內），並偵測 $5 免費額度"""
+    """透過 Apify automation-lab~threads-scraper 抓取 48 小時內個人最新脆文"""
     token = APIFY_CONFIG["token"]
     actor_id = APIFY_CONFIG["actor_id"]
     max_items = APIFY_CONFIG["max_items_per_query"]
@@ -837,94 +844,98 @@ def fetch_apify_threads(queries, profile):
     }
 
     now_tw = get_tw_now()
+    posted_after_iso = (now_tw - timedelta(hours=48)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     results = []
     seen_links = set()
     quota_warning = ""
 
-    for q in queries:
-        # 預設採用 apidojo~threads-scraper 的標準輸入參數（依最新排序、限制篇數省額度）
-        payload = {
-            "searchTerms": [q],
-            "maxItems": max_items,
-            "sort": "recent",
-        }
-        try:
-            res = requests.post(url, params=params, json=payload, timeout=120)
-            body_lower = res.text.lower()
+    # 對應 automation-lab~threads-scraper 官方 search 模式輸入格式
+    payload = {
+        "mode": "search",
+        "searchQueries": queries,
+        "searchSort": "recent",
+        "maxPosts": max_items,
+        "postedAfter": posted_after_iso,
+    }
 
-            # 偵測每月 $5 免費額度耗盡或 Token 失效
-            if res.status_code in (401, 402, 403, 429) or any(
-                kw in body_lower for kw in ("monthly usage", "usage limit", "not enough", "insufficient")
+    try:
+        res = requests.post(url, params=params, json=payload, timeout=120)
+        body_lower = res.text.lower()
+
+        if res.status_code in (401, 402, 403, 429) or any(
+            kw in body_lower for kw in ("monthly usage", "usage limit", "not enough", "insufficient")
+        ):
+            quota_warning = (
+                f"⚠️ Apify 本月 $5 免費額度已用完或 Token 失效（HTTP {res.status_code}）！\n"
+                "系統不會扣款，免費額度將於下個週期自動重置；PTT 與新聞爬蟲仍正常運作。"
+            )
+            print(f"[Threads Apify 額度警戒] {res.status_code} | {res.text[:250]}")
+            return [], quota_warning
+
+        if res.status_code not in (200, 201):
+            quota_warning = f"⚠️ Apify 呼叫失敗（HTTP {res.status_code}）：{res.text[:120]}"
+            print(f"[Threads Apify 錯誤] 狀態碼：{res.status_code}，訊息：{res.text[:300]}")
+            return [], quota_warning
+
+        items = res.json()
+        if not isinstance(items, list):
+            print(f"[Threads Apify] 回傳格式非清單：{str(items)[:200]}")
+            return [], ""
+
+        print(f"[Threads Apify] 查詢 {queries}（48h 內）原始取得 {len(items)} 則貼文")
+        if items and isinstance(items[0], dict):
+            print(f"[Threads Apify] 範例欄位名稱：{list(items[0].keys())[:12]}")
+
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+
+            username, text, link, dt_parsed = extract_apify_threads_fields(item)
+            if not link or link in seen_links:
+                continue
+            if ("threads.net" not in link and "threads.com" not in link) or "/post/" not in link:
+                continue
+
+            if profile.get("exclude_media_accounts") and is_media_threads_account(username):
+                print(f"[Threads 略過媒體/機器人帳號] @{username}")
+                continue
+
+            if dt_parsed is not None:
+                age_hours = (now_tw - dt_parsed).total_seconds() / 3600
+                if age_hours > 48:
+                    print(f"[Threads 舊文略過] {dt_parsed.strftime('%Y-%m-%d %H:%M')} | @{username}")
+                    continue
+
+            combined_lower = f"{username} {text} {link}".lower()
+            if not matches_profile_rules(
+                combined_lower,
+                profile["must_contain"],
+                profile.get("topic_must_contain", []),
+                profile.get("allow_lottery_words", False),
             ):
-                quota_warning = (
-                    f"⚠️ Apify 本月 $5 免費額度已用完或 Token 失效（HTTP {res.status_code}）！\n"
-                    "系統不會扣款，免費額度將於下個週期自動重置；PTT 與新聞爬蟲仍正常運作。"
-                )
-                print(f"[Threads Apify 額度警戒] {res.status_code} | {res.text[:250]}")
-                break
-
-            if res.status_code not in (200, 201):
-                print(f"[Threads Apify] 查詢「{q}」失敗，狀態碼：{res.status_code}，訊息：{res.text[:250]}")
                 continue
 
-            items = res.json()
-            if not isinstance(items, list):
-                print(f"[Threads Apify] 回傳格式非清單：{str(items)[:200]}")
-                continue
+            seen_links.add(link)
+            author_label = f"@{username}" if username else "Threads網友"
+            display_title = f"{author_label}：{text}" if text else author_label
+            category = classify_article(display_title, text)
 
-            print(f"[Threads Apify] 查詢「{q}」原始取得 {len(items)} 則貼文")
+            now_str = now_tw.strftime("%Y-%m-%d %H:%M:%S")
+            pub_str = dt_parsed.strftime("%Y-%m-%d %H:%M:%S") if dt_parsed else now_str
 
-            for item in items:
-                if not isinstance(item, dict):
-                    continue
-
-                username, text, link, dt_parsed = extract_apify_threads_fields(item)
-                if not link or link in seen_links:
-                    continue
-                if ("threads.net" not in link and "threads.com" not in link) or "/post/" not in link:
-                    continue
-
-                # 排除新聞媒體官方脆帳號，聚焦一般個人網友貼文
-                if profile.get("exclude_media_accounts") and is_media_threads_account(username):
-                    print(f"[Threads 略過媒體帳號] @{username}")
-                    continue
-
-                # 嚴格鎖定過去 48 小時內發布的貼文
-                if dt_parsed is not None:
-                    age_hours = (now_tw - dt_parsed).total_seconds() / 3600
-                    if age_hours > 48:
-                        print(f"[Threads 舊文略過] {dt_parsed.strftime('%Y-%m-%d %H:%M')} | @{username}")
-                        continue
-
-                combined_lower = f"{username} {text} {link}".lower()
-                if not matches_profile_rules(
-                    combined_lower,
-                    profile["must_contain"],
-                    profile.get("topic_must_contain", []),
-                    profile.get("allow_lottery_words", False),
-                ):
-                    continue
-
-                seen_links.add(link)
-                author_label = f"@{username}" if username else "Threads網友"
-                display_title = f"{author_label}：{text}" if text else author_label
-                category = classify_article(display_title, text)
-
-                now_str = now_tw.strftime("%Y-%m-%d %H:%M:%S")
-                pub_str = dt_parsed.strftime("%Y-%m-%d %H:%M:%S") if dt_parsed else now_str
-
-                results.append({
-                    "抓取時間": now_str,
-                    "主題分類": category,
-                    "平台分類": "Threads (脆)",
-                    "來源網站": f"Threads {author_label}",
-                    "文章標題": display_title[:120],
-                    "發布時間": pub_str,
-                    "文章連結": link,
-                    "內文摘要": text[:800] if text else "（請點擊連結查看完整脆文）",
-                })
-        except Exception as e:
-            print(f"[Threads Apify] 查詢「{q}」發生例外錯誤: {e}")
+            results.append({
+                "抓取時間": now_str,
+                "主題分類": category,
+                "平台分類": "Threads (脆)",
+                "來源網站": f"Threads {author_label}",
+                "文章標題": display_title[:120],
+                "發布時間": pub_str,
+                "文章連結": link,
+                "內文摘要": text[:800] if text else "（請點擊連結查看完整脆文）",
+            })
+    except Exception as e:
+        quota_warning = f"⚠️ Apify 連線逾時或發生例外：{str(e)[:120]}"
+        print(f"[Threads Apify] 發生例外錯誤: {e}")
 
     print(f"[Threads Apify] 最終通過過濾 {len(results)} 則個人脆文。")
     return results, quota_warning
@@ -1166,7 +1177,6 @@ def run_single_profile_crawl(profile):
                     df_old["抓取時間"].astype(str).str.startswith(today_prefix)
                     & df_old["主題分類"].astype(str).str.contains(valid_cats, na=False)
                 ]
-                # 若啟用排除媒體帳號，自動清理今天先前抓進來的媒體脆文
                 if profile["id"] == "threads" and not df_old_today.empty:
                     df_old_today = df_old_today[
                         df_old_today["文章連結"].astype(str).str.contains("/post/", na=False)
