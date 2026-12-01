@@ -17,7 +17,7 @@ import pandas as pd
 import requests
 
 # ==========================================
-# 1. LINE Messaging API 與 Brave Search 設定區
+# 1. LINE Messaging API 與 Serper.dev 設定區
 # ==========================================
 LINE_CONFIG = {
     "enabled": True,
@@ -25,8 +25,8 @@ LINE_CONFIG = {
     "user_id": os.environ.get("LINE_USER_ID", "").strip(),
 }
 
-BRAVE_CONFIG = {
-    "api_key": os.environ.get("BRAVE_API_KEY", "").strip(),
+SERPER_CONFIG = {
+    "api_key": os.environ.get("SERPER_API_KEY", "").strip(),
 }
 
 MAX_ARTICLE_AGE_HOURS = 24
@@ -74,7 +74,7 @@ PROFILES = [
             ("Dcard", "中華電信 site:dcard.tw"),
             ("Mobile01", "中華電信 site:mobile01.com"),
         ],
-        "brave_threads_queries": [],
+        "serper_threads_queries": [],
     },
     {
         "id": "lottery",
@@ -107,7 +107,7 @@ PROFILES = [
                 '("中華電信抽獎" OR "中華電信個資" OR "中華電信資安" OR "123262" OR "0911517964" OR "中華電信簡訊" OR "中華電信求償" OR "中華電信賠償" OR "中華電信補償") site:mobile01.com',
             ),
         ],
-        "brave_threads_queries": [],
+        "serper_threads_queries": [],
     },
     {
         "id": "threads",
@@ -123,9 +123,9 @@ PROFILES = [
         "ptt_targets": [],
         "news_query": "",
         "rss_social_targets": [],
-        "brave_threads_queries": [
-            "中華電信 site:threads.com",
-            "中華電信 site:threads.net",
+        # 合併為單一查詢，每次巡檢只消耗 1 點額度（2,500 點可用超過 1 年）
+        "serper_threads_queries": [
+            '"中華電信" (site:threads.com OR site:threads.net)',
         ],
     },
 ]
@@ -334,14 +334,12 @@ def parse_to_tw_datetime(date_str):
     s = str(date_str).strip()
     tw_tz = timezone(timedelta(hours=8))
 
-    # 1. 本地台灣時間字串 (YYYY-MM-DD HH:MM:SS) 必須最先比對，防止被誤加 8 小時
     try:
         dt_naive = datetime.strptime(s, "%Y-%m-%d %H:%M:%S")
         return dt_naive.replace(tzinfo=tw_tz)
     except Exception:
         pass
 
-    # 2. ISO 8601 格式 (含 T，例如 Brave API 的 2026-12-01T02:15:00Z)
     if "T" in s:
         try:
             dt_iso = datetime.fromisoformat(s.replace("Z", "+00:00"))
@@ -351,7 +349,6 @@ def parse_to_tw_datetime(date_str):
         except Exception:
             pass
 
-    # 3. RSS 標準時間格式
     try:
         dt = parsedate_to_datetime(s)
         if dt.tzinfo is None:
@@ -360,7 +357,6 @@ def parse_to_tw_datetime(date_str):
     except Exception:
         pass
 
-    # 4. PTT 時間格式
     try:
         dt_naive = datetime.strptime(s, "%a %b %d %H:%M:%S %Y")
         return dt_naive.replace(tzinfo=tw_tz)
@@ -715,36 +711,20 @@ def clean_threads_url(url):
 
 
 def extract_threads_snippet_date(text):
-    """從 Threads 摘要內嵌的 MM/DD/YY（如 03/25/25）或相對時間推算真實發布時間"""
+    """解析 Google / Serper 回傳的相對時間或日期格式（含中文與英文）"""
     tw_tz = timezone(timedelta(hours=8))
     now_tw = get_tw_now()
 
-    m_mdy = re.search(r"(?<!\d)(\d{2})/(\d{2})/(\d{2})(?!\d)", text)
-    if m_mdy:
-        mm, dd, yy = int(m_mdy.group(1)), int(m_mdy.group(2)), int(m_mdy.group(3))
-        year = 2000 + yy
-        try:
-            return datetime(year, mm, dd, 23, 59, 59, tzinfo=tw_tz)
-        except ValueError:
-            pass
-
-    m_ymd = re.search(r"(?<!\d)(20\d{2})[/-](\d{1,2})[/-](\d{1,2})(?!\d)", text)
-    if m_ymd:
-        year, mm, dd = int(m_ymd.group(1)), int(m_ymd.group(2)), int(m_ymd.group(3))
-        try:
-            return datetime(year, mm, dd, 23, 59, 59, tzinfo=tw_tz)
-        except ValueError:
-            pass
-
+    # 1. 相對時間（例如「12 小時前」、「1 天前」、「30 分鐘前」、「14 hours ago」）
     m_mins = re.search(r"(\d+)\s*(?:分鐘前|mins?\s*ago|minutes?\s*ago)", text, re.IGNORECASE)
     if m_mins:
         return now_tw - timedelta(minutes=int(m_mins.group(1)))
 
-    m_hours = re.search(r"(\d+)\s*(?:小時前|hours?\s*ago)", text, re.IGNORECASE)
+    m_hours = re.search(r"(\d+)\s*(?:小時前|hours?\s*ago|hrs?\s*ago)", text, re.IGNORECASE)
     if m_hours:
         return now_tw - timedelta(hours=int(m_hours.group(1)))
 
-    m_days = re.search(r"(\d+)\s*(?:天前|days?\s*ago)", text, re.IGNORECASE)
+    m_days = re.search(r"(\d+)\s*(?:天前|日前|days?\s*ago)", text, re.IGNORECASE)
     if m_days:
         return now_tw - timedelta(days=int(m_days.group(1)))
 
@@ -756,74 +736,118 @@ def extract_threads_snippet_date(text):
     if m_months:
         return now_tw - timedelta(days=int(m_months.group(1)) * 30)
 
+    # 2. 中文年月日格式（例如「2026年12月1日」）
+    m_zh_ymd = re.search(r"(20\d{2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日", text)
+    if m_zh_ymd:
+        try:
+            return datetime(
+                int(m_zh_ymd.group(1)), int(m_zh_ymd.group(2)), int(m_zh_ymd.group(3)),
+                23, 59, 59, tzinfo=tw_tz
+            )
+        except ValueError:
+            pass
+
+    # 3. 英文月份格式（例如「Nov 30, 2026」）
+    m_en_date = re.search(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2}),\s*(20\d{2})\b", text)
+    if m_en_date:
+        try:
+            dt_en = datetime.strptime(f"{m_en_date.group(1)} {m_en_date.group(2)} {m_en_date.group(3)}", "%b %d %Y")
+            return dt_en.replace(hour=23, minute=59, second=59, tzinfo=tw_tz)
+        except ValueError:
+            pass
+
+    # 4. MM/DD/YY (Threads 摘要常見，例如 03/25/25)
+    m_mdy = re.search(r"(?<!\d)(\d{2})/(\d{2})/(\d{2})(?!\d)", text)
+    if m_mdy:
+        mm, dd, yy = int(m_mdy.group(1)), int(m_mdy.group(2)), int(m_mdy.group(3))
+        try:
+            return datetime(2000 + yy, mm, dd, 23, 59, 59, tzinfo=tw_tz)
+        except ValueError:
+            pass
+
+    # 5. YYYY/MM/DD 或 YYYY-MM-DD
+    m_ymd = re.search(r"(?<!\d)(20\d{2})[/-](\d{1,2})[/-](\d{1,2})(?!\d)", text)
+    if m_ymd:
+        try:
+            return datetime(
+                int(m_ymd.group(1)), int(m_ymd.group(2)), int(m_ymd.group(3)),
+                23, 59, 59, tzinfo=tw_tz
+            )
+        except ValueError:
+            pass
+
     return None
 
 
-def fetch_brave_threads(queries, profile, max_results_per_query=20):
-    """透過 Brave Search API 抓取 Threads 單一貼文 (/post/)，嚴格過濾 48 小時內"""
-    api_key = BRAVE_CONFIG["api_key"]
+def fetch_serper_threads(queries, profile, max_results_per_query=20):
+    """透過 Serper.dev（Google 台灣即時搜尋）抓取 48 小時內 Threads 脆文，並偵測額度見底"""
+    api_key = SERPER_CONFIG["api_key"]
     if not api_key:
-        print("[Threads Brave API] 尚未設定 BRAVE_API_KEY，略過抓取。")
-        return []
+        msg = "尚未設定 SERPER_API_KEY，無法抓取 Threads 脆文。請至 GitHub Secrets 補填金鑰。"
+        print(f"[Threads Serper API] {msg}")
+        return [], msg
 
-    url = "https://api.search.brave.com/res/v1/web/search"
+    url = "https://google.serper.dev/search"
     headers = {
-        "Accept": "application/json",
-        "Accept-Encoding": "gzip",
-        "X-Subscription-Token": api_key,
+        "X-API-KEY": api_key,
+        "Content-Type": "application/json",
     }
 
     now_tw = get_tw_now()
-    date_start = (now_tw - timedelta(days=2)).strftime("%Y-%m-%d")
-    date_end = now_tw.strftime("%Y-%m-%d")
-    freshness_range = f"{date_start}to{date_end}"
-
     results = []
     seen_links = set()
+    quota_warning = ""
 
     for q in queries:
-        params = {
+        payload = {
             "q": q,
-            "count": min(max_results_per_query, 20),
-            "search_lang": "zh-hant",
-            "freshness": freshness_range,
+            "gl": "tw",
+            "hl": "zh-tw",
+            "num": min(max_results_per_query, 20),
+            "tbs": "qdr:d2",  # Google 原生 48 小時（過去 2 天）過濾
         }
         try:
-            res = requests.get(url, headers=headers, params=params, timeout=12)
+            res = requests.post(url, headers=headers, json=payload, timeout=15)
+            body_lower = res.text.lower()
+
+            # 偵測額度用完或金鑰失效，觸發 LINE 主動提醒
+            if res.status_code in (400, 402, 403, 429) or any(
+                kw in body_lower for kw in ("not enough credits", "quota", "unauthorized", "invalid api key")
+            ):
+                quota_warning = (
+                    f"⚠️ Serper.dev 額度已用完或金鑰失效（HTTP {res.status_code}）！\n"
+                    "請用新信箱至 serper.dev 重領 2,500 次免費額度，並更新 GitHub Secrets 的 SERPER_API_KEY。"
+                )
+                print(f"[Threads Serper API 額度警戒] {res.status_code} | {res.text[:200]}")
+                break
+
             if res.status_code != 200:
-                print(f"[Threads Brave API] 查詢「{q}」失敗，狀態碼：{res.status_code}，訊息：{res.text[:200]}")
+                print(f"[Threads Serper API] 查詢「{q}」失敗，狀態碼：{res.status_code}，訊息：{res.text[:200]}")
                 continue
 
             data = res.json()
-            items = data.get("web", {}).get("results", [])
-            print(f"[Threads Brave API] 查詢「{q}」（區間 {freshness_range}）原始取得 {len(items)} 筆項目")
+            items = data.get("organic", [])
+            print(f"[Threads Serper API] 查詢「{q}」（Google 48h）原始取得 {len(items)} 筆項目")
 
             for item in items:
-                raw_url = str(item.get("url", "")).strip()
+                raw_url = str(item.get("link", "")).strip()
                 link = clean_threads_url(raw_url)
                 if not link or link in seen_links:
                     continue
-                # 只收錄真實 Threads 貼文 (/post/)，排除 /search 等搜尋結果頁
                 if ("threads.net" not in link and "threads.com" not in link) or "/post/" not in link:
                     continue
                 seen_links.add(link)
 
                 raw_title = strip_html_tags(item.get("title", ""))
-                desc = strip_html_tags(item.get("description", "")).replace("\n", " ")
-                page_age = str(item.get("page_age") or item.get("age") or "").strip()
+                desc = strip_html_tags(item.get("snippet", "")).replace("\n", " ")
+                date_field = str(item.get("date", "")).strip()
 
-                dt_parsed = parse_to_tw_datetime(page_age) or extract_threads_snippet_date(
-                    f"{page_age} {raw_title} {desc}"
-                )
-
-                if dt_parsed is None:
-                    print(f"[Threads 無日期略過] 標題：{raw_title[:35]}")
-                    continue
-
-                age_hours = (now_tw - dt_parsed).total_seconds() / 3600
-                if age_hours > 48 or age_hours < -0.5:
-                    print(f"[Threads 舊文略過] {dt_parsed.strftime('%Y-%m-%d %H:%M')} | {raw_title[:35]}")
-                    continue
+                dt_parsed = extract_threads_snippet_date(f"{date_field} {raw_title} {desc}")
+                if dt_parsed is not None:
+                    age_hours = (now_tw - dt_parsed).total_seconds() / 3600
+                    if age_hours > 48:
+                        print(f"[Threads 舊文略過] {dt_parsed.strftime('%Y-%m-%d %H:%M')} | {raw_title[:35]}")
+                        continue
 
                 combined_lower = f"{raw_title} {desc} {link}".lower()
                 if not matches_profile_rules(
@@ -840,7 +864,7 @@ def fetch_brave_threads(queries, profile, max_results_per_query=20):
 
                 category = classify_article(display_title, desc)
                 now_str = now_tw.strftime("%Y-%m-%d %H:%M:%S")
-                pub_str = dt_parsed.strftime("%Y-%m-%d %H:%M:%S")
+                pub_str = dt_parsed.strftime("%Y-%m-%d %H:%M:%S") if dt_parsed else now_str
 
                 results.append({
                     "抓取時間": now_str,
@@ -852,12 +876,12 @@ def fetch_brave_threads(queries, profile, max_results_per_query=20):
                     "文章連結": link,
                     "內文摘要": desc[:800] if desc else "（請點擊連結查看完整脆文）",
                 })
-            time.sleep(1.1)
+            time.sleep(0.5)
         except Exception as e:
-            print(f"[Threads Brave API] 查詢「{q}」發生例外錯誤: {e}")
+            print(f"[Threads Serper API] 查詢「{q}」發生例外錯誤: {e}")
 
-    print(f"[Threads Brave API] 最終通過過濾 {len(results)} 則脆文。")
-    return results
+    print(f"[Threads Serper API] 最終通過過濾 {len(results)} 則脆文。")
+    return results, quota_warning
 
 
 def fetch_google_rss(query, platform_label, profile, max_results=20):
@@ -1050,6 +1074,7 @@ def run_single_profile_crawl(profile):
     state_file = profile["state_file"]
 
     new_data = []
+    api_quota_warning = ""
     print(f"\n=== 開始執行【{keyword}】獨立爬蟲專案 ===")
 
     for board_name, label, kw, pages, strict in profile["ptt_targets"]:
@@ -1067,8 +1092,11 @@ def run_single_profile_crawl(profile):
         new_data.extend(fetch_google_rss(search_query, platform_name, profile, max_results=20))
         time.sleep(0.8)
 
-    if profile.get("brave_threads_queries"):
-        new_data.extend(fetch_brave_threads(profile["brave_threads_queries"], profile, max_results_per_query=20))
+    if profile.get("serper_threads_queries"):
+        serper_rows, api_quota_warning = fetch_serper_threads(
+            profile["serper_threads_queries"], profile, max_results_per_query=20
+        )
+        new_data.extend(serper_rows)
 
     column_order = [
         "抓取時間", "主題分類", "平台分類", "來源網站",
@@ -1092,7 +1120,6 @@ def run_single_profile_crawl(profile):
                     df_old["抓取時間"].astype(str).str.startswith(today_prefix)
                     & df_old["主題分類"].astype(str).str.contains(valid_cats, na=False)
                 ]
-                # 自動清理 Threads 舊版殘留的非 /post/ 網址或無真實日期（發布時間==抓取時間）的歷史舊文
                 if profile["id"] == "threads" and not df_old_today.empty:
                     df_old_today = df_old_today[
                         df_old_today["文章連結"].astype(str).str.contains("/post/", na=False)
@@ -1182,6 +1209,7 @@ def run_single_profile_crawl(profile):
         "service_hotspot": service_str,
         "alerts": alert_articles.head(8).to_dict(orient="records"),
         "latest_links": latest_for_line.to_dict(orient="records"),
+        "api_quota_warning": api_quota_warning,
     }
     with open(state_file, "w", encoding="utf-8") as f:
         json.dump(state, f, ensure_ascii=False)
@@ -1214,10 +1242,12 @@ def send_line_push_for_profile(profile):
     keyword = state.get("keyword", profile["name"])
     region_str = state.get("region_hotspot", "")
     service_str = state.get("service_hotspot", "")
+    quota_warning = state.get("api_quota_warning", "")
 
     is_manual = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
     if (
         not alerts
+        and not quota_warning
         and not is_manual
         and not (ALWAYS_SEND_DASHBOARD_ON_NEW and new_count > 0)
     ):
@@ -1267,6 +1297,9 @@ def send_line_push_for_profile(profile):
                     lines.append(f"🔗 {row['文章連結']}")
         else:
             lines.append(f"━━━━━━━━━━━━━━\n✅ 今日目前無任何【{keyword}】相關貼文。")
+
+    if quota_warning:
+        lines.insert(0, f"{quota_warning}\n━━━━━━━━━━━━━━")
 
     messages = [{"type": "text", "text": "\n".join(lines)}]
 
