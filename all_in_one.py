@@ -17,7 +17,7 @@ import pandas as pd
 import requests
 
 # ==========================================
-# 1. LINE Messaging API 與 Serper.dev 設定區
+# 1. LINE Messaging API 與 Apify 設定區
 # ==========================================
 LINE_CONFIG = {
     "enabled": True,
@@ -25,9 +25,21 @@ LINE_CONFIG = {
     "user_id": os.environ.get("LINE_USER_ID", "").strip(),
 }
 
-SERPER_CONFIG = {
-    "api_key": os.environ.get("SERPER_API_KEY", "").strip(),
+APIFY_CONFIG = {
+    "token": os.environ.get("APIFY_TOKEN", "").strip(),
+    # Apify API 網址格式需將 "/" 改為 "~"（預設為按篇計費的 Threads 爬蟲）
+    "actor_id": os.environ.get("APIFY_THREADS_ACTOR_ID", "apidojo~threads-scraper").strip(),
+    # 單次抓取上限（設 10 篇可將每月花費控制在 $5 免費額度內）
+    "max_items_per_query": 10,
 }
+
+# 自動過濾新聞媒體 Threads 帳號，確保推播聚焦在「一般個人網友貼文」
+MEDIA_HANDLE_KEYWORDS = [
+    "news", "ettoday", "setn", "tvbs", "udn", "ltn", "chinatimes",
+    "ebc", "ftv", "cts", "ttv", "cna", "storm", "mirror", "nownews",
+    "nextapple", "mnewstw", "ptsnews", "bnext", "cw.com", "businessweekly",
+    "ctee", "moneyudn", "newtalk", "upmedia", "thenewslens", "twreporter",
+]
 
 MAX_ARTICLE_AGE_HOURS = 24
 ALWAYS_SEND_DASHBOARD_ON_NEW = True
@@ -74,7 +86,8 @@ PROFILES = [
             ("Dcard", "中華電信 site:dcard.tw"),
             ("Mobile01", "中華電信 site:mobile01.com"),
         ],
-        "serper_threads_queries": [],
+        "apify_threads_queries": [],
+        "exclude_media_accounts": False,
     },
     {
         "id": "lottery",
@@ -107,7 +120,8 @@ PROFILES = [
                 '("中華電信抽獎" OR "中華電信個資" OR "中華電信資安" OR "123262" OR "0911517964" OR "中華電信簡訊" OR "中華電信求償" OR "中華電信賠償" OR "中華電信補償") site:mobile01.com',
             ),
         ],
-        "serper_threads_queries": [],
+        "apify_threads_queries": [],
+        "exclude_media_accounts": False,
     },
     {
         "id": "threads",
@@ -123,9 +137,11 @@ PROFILES = [
         "ptt_targets": [],
         "news_query": "",
         "rss_social_targets": [],
-        "serper_threads_queries": [
-            '"中華電信" (site:threads.com OR site:threads.net)',
+        # 每次巡檢僅查 1 組關鍵字並限抓最新 10 篇，省下 $5 每月免費額度
+        "apify_threads_queries": [
+            "中華電信",
         ],
+        "exclude_media_accounts": True,
     },
 ]
 
@@ -327,11 +343,33 @@ def get_tw_now():
     return datetime.now(timezone(timedelta(hours=8)))
 
 
-def parse_to_tw_datetime(date_str):
-    if not date_str or pd.isna(date_str):
+def parse_to_tw_datetime(date_val):
+    if date_val is None or (isinstance(date_val, float) and pd.isna(date_val)):
         return None
-    s = str(date_str).strip()
     tw_tz = timezone(timedelta(hours=8))
+
+    # 支援 Apify 回傳的 Unix 時間戳（秒或毫秒）
+    if isinstance(date_val, (int, float)):
+        try:
+            ts = float(date_val)
+            if ts > 1e12:
+                ts /= 1000.0
+            return datetime.fromtimestamp(ts, tz=timezone.utc).astimezone(tw_tz)
+        except Exception:
+            return None
+
+    s = str(date_val).strip()
+    if not s:
+        return None
+
+    if re.fullmatch(r"\d{10,13}", s):
+        try:
+            ts = float(s)
+            if ts > 1e12:
+                ts /= 1000.0
+            return datetime.fromtimestamp(ts, tz=timezone.utc).astimezone(tw_tz)
+        except Exception:
+            pass
 
     try:
         dt_naive = datetime.strptime(s, "%Y-%m-%d %H:%M:%S")
@@ -709,99 +747,93 @@ def clean_threads_url(url):
     return m.group(1) if m else url
 
 
-def extract_threads_snippet_date(text):
-    """解析 Google / Serper 回傳的相對時間或日期格式（含中文與英文）"""
-    tw_tz = timezone(timedelta(hours=8))
-    now_tw = get_tw_now()
-
-    # 1. 相對時間（例如「12 小時前」、「1 天前」、「30 分鐘前」、「14 hours ago」）
-    m_mins = re.search(r"(\d+)\s*(?:分鐘前|mins?\s*ago|minutes?\s*ago)", text, re.IGNORECASE)
-    if m_mins:
-        return now_tw - timedelta(minutes=int(m_mins.group(1)))
-
-    m_hours = re.search(r"(\d+)\s*(?:小時前|hours?\s*ago|hrs?\s*ago)", text, re.IGNORECASE)
-    if m_hours:
-        return now_tw - timedelta(hours=int(m_hours.group(1)))
-
-    m_days = re.search(r"(\d+)\s*(?:天前|日前|days?\s*ago)", text, re.IGNORECASE)
-    if m_days:
-        return now_tw - timedelta(days=int(m_days.group(1)))
-
-    m_weeks = re.search(r"(\d+)\s*(?:週前|weeks?\s*ago)", text, re.IGNORECASE)
-    if m_weeks:
-        return now_tw - timedelta(weeks=int(m_weeks.group(1)))
-
-    m_months = re.search(r"(\d+)\s*(?:個月前|months?\s*ago)", text, re.IGNORECASE)
-    if m_months:
-        return now_tw - timedelta(days=int(m_months.group(1)) * 30)
-
-    # 2. 中文年月日格式（例如「2026年12月1日」）
-    m_zh_ymd = re.search(r"(20\d{2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日", text)
-    if m_zh_ymd:
-        try:
-            return datetime(
-                int(m_zh_ymd.group(1)), int(m_zh_ymd.group(2)), int(m_zh_ymd.group(3)),
-                23, 59, 59, tzinfo=tw_tz
-            )
-        except ValueError:
-            pass
-
-    # 3. 中文月日格式（無年份，例如「11月30日」）
-    m_zh_md = re.search(r"(?<!\d)(\d{1,2})\s*月\s*(\d{1,2})\s*日", text)
-    if m_zh_md:
-        mm, dd = int(m_zh_md.group(1)), int(m_zh_md.group(2))
-        try:
-            dt_md = datetime(now_tw.year, mm, dd, 23, 59, 59, tzinfo=tw_tz)
-            if dt_md > now_tw + timedelta(days=2):
-                dt_md = dt_md.replace(year=now_tw.year - 1)
-            return dt_md
-        except ValueError:
-            pass
-
-    # 4. 英文月份格式（例如「Nov 30, 2026」）
-    m_en_date = re.search(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2}),\s*(20\d{2})\b", text)
-    if m_en_date:
-        try:
-            dt_en = datetime.strptime(f"{m_en_date.group(1)} {m_en_date.group(2)} {m_en_date.group(3)}", "%b %d %Y")
-            return dt_en.replace(hour=23, minute=59, second=59, tzinfo=tw_tz)
-        except ValueError:
-            pass
-
-    # 5. MM/DD/YY (Threads 摘要常見，例如 03/25/25)
-    m_mdy = re.search(r"(?<!\d)(\d{2})/(\d{2})/(\d{2})(?!\d)", text)
-    if m_mdy:
-        mm, dd, yy = int(m_mdy.group(1)), int(m_mdy.group(2)), int(m_mdy.group(3))
-        try:
-            return datetime(2000 + yy, mm, dd, 23, 59, 59, tzinfo=tw_tz)
-        except ValueError:
-            pass
-
-    # 6. YYYY/MM/DD 或 YYYY-MM-DD
-    m_ymd = re.search(r"(?<!\d)(20\d{2})[/-](\d{1,2})[/-](\d{1,2})(?!\d)", text)
-    if m_ymd:
-        try:
-            return datetime(
-                int(m_ymd.group(1)), int(m_ymd.group(2)), int(m_ymd.group(3)),
-                23, 59, 59, tzinfo=tw_tz
-            )
-        except ValueError:
-            pass
-
-    return None
+def is_media_threads_account(username):
+    """判斷是否為新聞媒體 Threads 帳號"""
+    u = str(username or "").lower().lstrip("@")
+    return any(kw in u for kw in MEDIA_HANDLE_KEYWORDS)
 
 
-def fetch_serper_threads(queries, profile, max_results_per_query=10):
-    """透過 Serper.dev（Google 台灣即時搜尋）抓取 48 小時內 Threads 脆文，並精準偵測額度見底"""
-    api_key = SERPER_CONFIG["api_key"]
-    if not api_key:
-        msg = "尚未設定 SERPER_API_KEY，無法抓取 Threads 脆文。請至 GitHub Secrets 補填金鑰。"
-        print(f"[Threads Serper API] {msg}")
+def extract_apify_threads_fields(item):
+    """相容多款 Apify Threads 爬蟲的 JSON 欄位結構，統一萃取作者、內文、網址與時間"""
+    user_obj = item.get("user") if isinstance(item.get("user"), dict) else {}
+    owner_obj = item.get("owner") if isinstance(item.get("owner"), dict) else {}
+    post_obj = item.get("post") if isinstance(item.get("post"), dict) else item
+
+    username = (
+        item.get("username")
+        or user_obj.get("username")
+        or owner_obj.get("username")
+        or post_obj.get("username")
+        or item.get("author")
+        or item.get("ownerUsername")
+        or ""
+    )
+    username = str(username).strip().lstrip("@")
+
+    # 萃取貼文正文
+    caption_val = item.get("caption") or post_obj.get("caption")
+    if isinstance(caption_val, dict):
+        caption_text = caption_val.get("text", "")
+    else:
+        caption_text = caption_val or ""
+
+    text = (
+        item.get("text")
+        or post_obj.get("text")
+        or caption_text
+        or item.get("content")
+        or item.get("postText")
+        or item.get("description")
+        or ""
+    )
+    text = strip_html_tags(text).replace("\n", " ").strip()
+
+    # 萃取或組裝貼文網址
+    raw_url = (
+        item.get("url")
+        or item.get("postUrl")
+        or item.get("link")
+        or item.get("permalink")
+        or post_obj.get("url")
+        or ""
+    )
+    code = item.get("code") or post_obj.get("code") or item.get("shortCode") or ""
+    if not raw_url and username and code:
+        raw_url = f"https://www.threads.com/@{username}/post/{code}"
+    link = clean_threads_url(str(raw_url).strip())
+
+    # 萃取發文時間
+    raw_time = (
+        item.get("taken_at")
+        or item.get("takenAt")
+        or post_obj.get("taken_at")
+        or item.get("publishedAt")
+        or item.get("timestamp")
+        or item.get("createdAt")
+        or item.get("created_at")
+        or item.get("date")
+    )
+    dt_parsed = parse_to_tw_datetime(raw_time)
+
+    return username, text, link, dt_parsed
+
+
+def fetch_apify_threads(queries, profile):
+    """透過 Apify 雲端爬蟲直接抓取 Threads 個人最新貼文（48 小時內），並偵測 $5 免費額度"""
+    token = APIFY_CONFIG["token"]
+    actor_id = APIFY_CONFIG["actor_id"]
+    max_items = APIFY_CONFIG["max_items_per_query"]
+
+    if not token:
+        msg = "尚未設定 APIFY_TOKEN，無法抓取 Threads 脆文。請至 GitHub Secrets 補填金鑰。"
+        print(f"[Threads Apify] {msg}")
         return [], msg
 
-    url = "https://google.serper.dev/search"
-    headers = {
-        "X-API-KEY": api_key,
-        "Content-Type": "application/json",
+    url = f"https://api.apify.com/v2/acts/{actor_id}/run-sync-get-dataset-items"
+    params = {
+        "token": token,
+        "timeout": 110,
+        "clean": "true",
     }
 
     now_tw = get_tw_now()
@@ -810,72 +842,74 @@ def fetch_serper_threads(queries, profile, max_results_per_query=10):
     quota_warning = ""
 
     for q in queries:
+        # 預設採用 apidojo~threads-scraper 的標準輸入參數（依最新排序、限制篇數省額度）
         payload = {
-            "q": q,
-            "gl": "tw",
-            "hl": "zh-tw",
-            "num": min(max_results_per_query, 10),  # num=10 每次只消耗 1 點額度
-            "tbs": "qdr:w",  # Serper 官方支援標準值（近 7 天），下方再精確過濾 48 小時
+            "searchTerms": [q],
+            "maxItems": max_items,
+            "sort": "recent",
         }
         try:
-            res = requests.post(url, headers=headers, json=payload, timeout=15)
+            res = requests.post(url, params=params, json=payload, timeout=120)
             body_lower = res.text.lower()
 
-            # 僅針對真正的額度用完或金鑰錯誤觸發 LINE 警戒，不誤判一般 400 參數錯誤
-            is_quota_or_key_err = (
-                res.status_code in (401, 402, 403, 429)
-                or any(kw in body_lower for kw in ("not enough credits", "quota", "unauthorized", "invalid api key"))
-            )
-            if is_quota_or_key_err:
+            # 偵測每月 $5 免費額度耗盡或 Token 失效
+            if res.status_code in (401, 402, 403, 429) or any(
+                kw in body_lower for kw in ("monthly usage", "usage limit", "not enough", "insufficient")
+            ):
                 quota_warning = (
-                    f"⚠️ Serper.dev 額度已用完或金鑰失效（HTTP {res.status_code}）！\n"
-                    "請用新信箱至 serper.dev 重領 2,500 次免費額度，並更新 GitHub Secrets 的 SERPER_API_KEY。"
+                    f"⚠️ Apify 本月 $5 免費額度已用完或 Token 失效（HTTP {res.status_code}）！\n"
+                    "系統不會扣款，免費額度將於下個週期自動重置；PTT 與新聞爬蟲仍正常運作。"
                 )
-                print(f"[Threads Serper API 額度警戒] {res.status_code} | {res.text[:200]}")
+                print(f"[Threads Apify 額度警戒] {res.status_code} | {res.text[:250]}")
                 break
 
-            if res.status_code != 200:
-                print(f"[Threads Serper API] 查詢「{q}」失敗，狀態碼：{res.status_code}，訊息：{res.text[:200]}")
+            if res.status_code not in (200, 201):
+                print(f"[Threads Apify] 查詢「{q}」失敗，狀態碼：{res.status_code}，訊息：{res.text[:250]}")
                 continue
 
-            data = res.json()
-            items = data.get("organic", [])
-            print(f"[Threads Serper API] 查詢「{q}」（Google 近7天→48h過濾）原始取得 {len(items)} 筆項目")
+            items = res.json()
+            if not isinstance(items, list):
+                print(f"[Threads Apify] 回傳格式非清單：{str(items)[:200]}")
+                continue
+
+            print(f"[Threads Apify] 查詢「{q}」原始取得 {len(items)} 則貼文")
 
             for item in items:
-                raw_url = str(item.get("link", "")).strip()
-                link = clean_threads_url(raw_url)
+                if not isinstance(item, dict):
+                    continue
+
+                username, text, link, dt_parsed = extract_apify_threads_fields(item)
                 if not link or link in seen_links:
                     continue
                 if ("threads.net" not in link and "threads.com" not in link) or "/post/" not in link:
                     continue
-                seen_links.add(link)
 
-                raw_title = strip_html_tags(item.get("title", ""))
-                desc = strip_html_tags(item.get("snippet", "")).replace("\n", " ")
-                date_field = str(item.get("date", "")).strip()
+                # 排除新聞媒體官方脆帳號，聚焦一般個人網友貼文
+                if profile.get("exclude_media_accounts") and is_media_threads_account(username):
+                    print(f"[Threads 略過媒體帳號] @{username}")
+                    continue
 
-                dt_parsed = extract_threads_snippet_date(f"{date_field} {raw_title} {desc}")
+                # 嚴格鎖定過去 48 小時內發布的貼文
                 if dt_parsed is not None:
                     age_hours = (now_tw - dt_parsed).total_seconds() / 3600
                     if age_hours > 48:
-                        print(f"[Threads 舊文略過] {dt_parsed.strftime('%Y-%m-%d %H:%M')} | {raw_title[:35]}")
+                        print(f"[Threads 舊文略過] {dt_parsed.strftime('%Y-%m-%d %H:%M')} | @{username}")
                         continue
 
-                combined_lower = f"{raw_title} {desc} {link}".lower()
+                combined_lower = f"{username} {text} {link}".lower()
                 if not matches_profile_rules(
                     combined_lower,
                     profile["must_contain"],
                     profile.get("topic_must_contain", []),
                     profile.get("allow_lottery_words", False),
                 ):
-                    print(f"[Threads 關鍵字略過] 標題：{raw_title[:35]}")
                     continue
 
-                author_clean = re.sub(r"\s*[•|·-]\s*Threads.*$", "", raw_title).strip()
-                display_title = f"{author_clean}：{desc}" if desc else author_clean
+                seen_links.add(link)
+                author_label = f"@{username}" if username else "Threads網友"
+                display_title = f"{author_label}：{text}" if text else author_label
+                category = classify_article(display_title, text)
 
-                category = classify_article(display_title, desc)
                 now_str = now_tw.strftime("%Y-%m-%d %H:%M:%S")
                 pub_str = dt_parsed.strftime("%Y-%m-%d %H:%M:%S") if dt_parsed else now_str
 
@@ -883,17 +917,16 @@ def fetch_serper_threads(queries, profile, max_results_per_query=10):
                     "抓取時間": now_str,
                     "主題分類": category,
                     "平台分類": "Threads (脆)",
-                    "來源網站": "Threads",
+                    "來源網站": f"Threads {author_label}",
                     "文章標題": display_title[:120],
                     "發布時間": pub_str,
                     "文章連結": link,
-                    "內文摘要": desc[:800] if desc else "（請點擊連結查看完整脆文）",
+                    "內文摘要": text[:800] if text else "（請點擊連結查看完整脆文）",
                 })
-            time.sleep(0.5)
         except Exception as e:
-            print(f"[Threads Serper API] 查詢「{q}」發生例外錯誤: {e}")
+            print(f"[Threads Apify] 查詢「{q}」發生例外錯誤: {e}")
 
-    print(f"[Threads Serper API] 最終通過過濾 {len(results)} 則脆文。")
+    print(f"[Threads Apify] 最終通過過濾 {len(results)} 則個人脆文。")
     return results, quota_warning
 
 
@@ -1105,11 +1138,11 @@ def run_single_profile_crawl(profile):
         new_data.extend(fetch_google_rss(search_query, platform_name, profile, max_results=20))
         time.sleep(0.8)
 
-    if profile.get("serper_threads_queries"):
-        serper_rows, api_quota_warning = fetch_serper_threads(
-            profile["serper_threads_queries"], profile, max_results_per_query=10
+    if profile.get("apify_threads_queries"):
+        apify_rows, api_quota_warning = fetch_apify_threads(
+            profile["apify_threads_queries"], profile
         )
-        new_data.extend(serper_rows)
+        new_data.extend(apify_rows)
 
     column_order = [
         "抓取時間", "主題分類", "平台分類", "來源網站",
@@ -1133,15 +1166,21 @@ def run_single_profile_crawl(profile):
                     df_old["抓取時間"].astype(str).str.startswith(today_prefix)
                     & df_old["主題分類"].astype(str).str.contains(valid_cats, na=False)
                 ]
+                # 若啟用排除媒體帳號，自動清理今天先前抓進來的媒體脆文
                 if profile["id"] == "threads" and not df_old_today.empty:
                     df_old_today = df_old_today[
                         df_old_today["文章連結"].astype(str).str.contains("/post/", na=False)
                     ]
+                    if profile.get("exclude_media_accounts"):
+                        media_pat = "|".join(re.escape(k) for k in MEDIA_HANDLE_KEYWORDS)
+                        df_old_today = df_old_today[
+                            ~df_old_today["文章連結"].astype(str).str.lower().str.contains(media_pat, na=False)
+                        ]
                 if not df_old_today.empty:
                     use_old_data = True
                     df_old = df_old_today
                 else:
-                    print(f"[{keyword} 自動重置] 已自動清空過期或舊版殘留資料！")
+                    print(f"[{keyword} 自動重置] 已自動清空過期或媒體殘留資料！")
         except Exception as e:
             print(f"[{keyword} 每日重置] 讀取舊檔異常：{e}")
 
