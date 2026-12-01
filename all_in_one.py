@@ -114,7 +114,7 @@ PROFILES = [
         "must_contain": ["中華電信", "中華電", "hinet", "光世代", "123262", "0911517964"],
         "topic_must_contain": [],
         "allow_lottery_words": True,
-        "show_all_in_line": True,  # 只要抓到脆文就直接顯示在 LINE 清單中
+        "show_all_in_line": True,
         "ptt_targets": [],
         "news_query": "",
         "rss_social_targets": [],
@@ -686,7 +686,7 @@ def matches_profile_rules(text_lower, must_contain_kws, topic_must_contain_kws, 
 
 
 def fetch_bing_rss_threads(queries, profile, max_results_per_query=15):
-    """透過微軟 Bing 網頁搜尋 RSS 抓取 Threads (threads.net / threads.com)，免金鑰且不擋 Azure IP"""
+    """透過微軟 Bing 網頁搜尋 RSS 抓取 Threads (threads.net / threads.com)，時間範圍為 48 小時內"""
     results = []
     seen_links = set()
 
@@ -714,8 +714,8 @@ def fetch_bing_rss_threads(queries, profile, max_results_per_query=15):
                 desc = item.description.text.replace("\n", " ").strip() if item.description else ""
                 pub_date = item.pubDate.text.strip() if item.pubDate else ""
 
-                # 若有提供 pubDate，放寬至 72 小時內（抵銷搜尋引擎索引延遲）；無日期則保留交由 CSV 去重
-                if pub_date and not is_recent_article(pub_date, max_hours=72):
+                # 針對 Threads (脆) 設定為 48 小時內
+                if pub_date and not is_recent_article(pub_date, max_hours=48):
                     continue
 
                 combined_lower = f"{raw_title} {desc}".lower()
