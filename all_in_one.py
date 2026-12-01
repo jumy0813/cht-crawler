@@ -703,8 +703,51 @@ def strip_html_tags(raw_text):
     return BeautifulSoup(str(raw_text), "html.parser").get_text().strip()
 
 
+def clean_threads_url(url):
+    """移除 Threads 貼文 ID 後方冗長的中文 URL 編碼，只保留乾淨短網址"""
+    m = re.match(r"(https?://(?:www\.)?threads\.(?:com|net)/@[^/]+/post/[A-Za-z0-9_-]+)", url)
+    return m.group(1) if m else url
+
+
+def extract_threads_snippet_date(text):
+    """從 Threads 摘要內嵌的 MM/DD/YY（如 03/25/25）或相對時間推算真實發布時間"""
+    tw_tz = timezone(timedelta(hours=8))
+    now_tw = get_tw_now()
+
+    # 1. 匹配 Threads 常見內嵌日期格式：MM/DD/YY (例如 03/25/25 或 12/01/26)
+    m_mdy = re.search(r"(?<!\d)(\d{2})/(\d{2})/(\d{2})(?!\d)", text)
+    if m_mdy:
+        mm, dd, yy = int(m_mdy.group(1)), int(m_mdy.group(2)), int(m_mdy.group(3))
+        year = 2000 + yy
+        try:
+            # 設為當天 23:59:59，若連當天結束距離現在都超過 48 小時，必為舊文
+            return datetime(year, mm, dd, 23, 59, 59, tzinfo=tw_tz)
+        except ValueError:
+            pass
+
+    # 2. 匹配 YYYY/MM/DD 或 YYYY-MM-DD
+    m_ymd = re.search(r"(?<!\d)(20\d{2})[/-](\d{1,2})[/-](\d{1,2})(?!\d)", text)
+    if m_ymd:
+        year, mm, dd = int(m_ymd.group(1)), int(m_ymd.group(2)), int(m_ymd.group(3))
+        try:
+            return datetime(year, mm, dd, 23, 59, 59, tzinfo=tw_tz)
+        except ValueError:
+            pass
+
+    # 3. 匹配相對時間（如「12小時前」、「2天前」、「3 days ago」）
+    m_hours = re.search(r"(\d+)\s*(?:小時前|hours?\s*ago)", text, re.IGNORECASE)
+    if m_hours:
+        return now_tw - timedelta(hours=int(m_hours.group(1)))
+
+    m_days = re.search(r"(\d+)\s*(?:天前|days?\s*ago)", text, re.IGNORECASE)
+    if m_days:
+        return now_tw - timedelta(days=int(m_days.group(1)))
+
+    return None
+
+
 def fetch_brave_threads(queries, profile, max_results_per_query=20):
-    """透過 Brave Search API 抓取 Threads (threads.com / threads.net)"""
+    """透過 Brave Search API 抓取 Threads (threads.com / threads.net)，嚴格鎖定 48 小時內"""
     api_key = BRAVE_CONFIG["api_key"]
     if not api_key:
         print("[Threads Brave API] 尚未設定 BRAVE_API_KEY，略過抓取。")
@@ -725,6 +768,7 @@ def fetch_brave_threads(queries, profile, max_results_per_query=20):
             "q": q,
             "count": min(max_results_per_query, 20),
             "search_lang": "zh-hant",
+            "freshness": "pw",  # 僅檢索過去 7 天內的索引，先過濾掉去年舊文
         }
         try:
             res = requests.get(url, headers=headers, params=params, timeout=12)
@@ -737,7 +781,8 @@ def fetch_brave_threads(queries, profile, max_results_per_query=20):
             print(f"[Threads Brave API] 查詢「{q}」原始取得 {len(items)} 筆項目")
 
             for item in items:
-                link = str(item.get("url", "")).strip()
+                raw_url = str(item.get("url", "")).strip()
+                link = clean_threads_url(raw_url)
                 if not link or link in seen_links:
                     continue
                 if "threads.net" not in link and "threads.com" not in link:
@@ -748,8 +793,18 @@ def fetch_brave_threads(queries, profile, max_results_per_query=20):
                 desc = strip_html_tags(item.get("description", "")).replace("\n", " ")
                 page_age = str(item.get("page_age", "")).strip()
 
+                # 時間檢查 1：API 回傳的 page_age
                 if page_age and not is_recent_article(page_age, max_hours=48):
+                    print(f"[Threads 舊文略過(page_age)] {page_age} | {raw_title[:30]}")
                     continue
+
+                # 時間檢查 2：貼文摘要內嵌的 MM/DD/YY 日期（防止 03/25/25 舊文漏網）
+                embedded_dt = extract_threads_snippet_date(f"{raw_title} {desc}")
+                if embedded_dt is not None:
+                    age_hours = (get_tw_now() - embedded_dt).total_seconds() / 3600
+                    if age_hours > 48:
+                        print(f"[Threads 舊文略過(摘要日期)] {embedded_dt.strftime('%Y-%m-%d')} | {raw_title[:30]}")
+                        continue
 
                 combined_lower = f"{raw_title} {desc} {link}".lower()
                 if not matches_profile_rules(
@@ -766,7 +821,7 @@ def fetch_brave_threads(queries, profile, max_results_per_query=20):
 
                 category = classify_article(display_title, desc)
                 now_str = get_tw_now().strftime("%Y-%m-%d %H:%M:%S")
-                dt_parsed = parse_to_tw_datetime(page_age)
+                dt_parsed = parse_to_tw_datetime(page_age) or embedded_dt
                 pub_str = dt_parsed.strftime("%Y-%m-%d %H:%M:%S") if dt_parsed else now_str
 
                 results.append({
