@@ -1,33 +1,3 @@
 ﻿抓取時間,主題分類,平台分類,來源網站,文章標題,發布時間,文章連結,內文摘要
-2026-12-19 13:49:22,資費/續約/攜碼潮,PTT 光世代固網,PTT Broad_Band,[無線] TW641 MT798x SAEnguine修補GL-MT6000漏洞,Sat Dec 19 01:45:13 2026,https://www.ptt.cc/bbs/Broad_Band/M.1797615915.A.9A7.html,"大家好，我是 TW641。
-繼先前「TW641 Padavan CAKE」專案獲國際權威 Bufferbloat.net 官方收錄後，
-今日來板分享針對近期 MediaTek 閉源無線驅動（mt_wifi）SAEnguine 高危
-Wi-Fi 資安漏洞的實戰修補進度與開源成果。
-
-這次受影響的機型涵蓋多款台灣玩家常用的 MT7986 / MT7981 路由器，包括
-GL.iNet GL-MT6000 (Flint 2)、GL-MT3000 (Beryl AX)、GL-X3000 / XE3000、
-Redmi AX6000、Xiaomi AX3000T 等。先把「原廠用戶」與「ImmortalWrt 玩家」
-最關心的結論與開源工具整理如下：
-
---------------------------------------------------------------------
-[一、GL-MT6000 原廠穩定版 v4.11.5 已正式發布（可驗證時間軸）]
-
-1. 2026-12-16 ~ 12-17｜雙核心向下移植與位元級驗證完成
-完成 MediaTek 閉源 mt_wifi v7.6.7.2 SAEnguine 補丁跨 Linux 5.4 與
-Linux 6.12.118 的向下移植與 0-fuzz / 0-offset / diff -ruN 驗證，並
-公開提交兩筆上游 PR 與追蹤紀錄：
-- Linux 5.4 (openwrt-21.02) 實編通過 — Yuzhii0718 PR #11：
-https://github.com/Yuzhii0718/immortalwrt-mt798x-hanwckf/pull/11
-- Linux 6.12.118 (25.12) 實編通過 — chasey-dev PR #161：
-https://github.com/chasey-dev/immortalwrt-mt798x-rebase/pull/161
-- 公開技術驗證追蹤 — chasey-dev Issue #157：
-https://github.com"
-2026-12-19 13:49:25,一般諮詢/其他,新聞媒體,Rti 中央廣播電臺,強化國家通訊自主韌性 中華電信籲政府提前整備6G頻譜 - Rti 中央廣播電臺,"Sat, 19 Dec 2026 01:00:00 GMT",https://news.google.com/rss/articles/CBMiWEFVX3lxTE1EbHNQa0dJc3Awc3N3UFh1bGlnNzlKaHdYWDlmZ0lvOWZMakdZSzhuckJYbmpuRFR2aTQ4RVZFNHNyWFFKa29WZkQyTUFvcDhOM05VWE92aGE?oc=5,（請點擊連結查看完整貼文）
-2026-12-19 13:49:25,一般諮詢/其他,新聞媒體,Yahoo新聞,臺灣盃世界大學街舞高峰會 中華電信雙平台直播 - Yahoo新聞,"Fri, 18 Dec 2026 18:01:49 GMT",https://news.google.com/rss/articles/CBMi0AJBVV95cUxOQnJiUDJqcFlldTNHZWRQeVo4czlONC1wRVRMSnFOM3hWVFJvRno4WGJhUVlXZ3o1Mk1scGdmejdMbzJaSTZjbVZSWWg4T3JvbldfUXJrbmd1dHh4NEF4MDZXQTFGeU51WmxkckFkRnpvYkFfXy1WbDcwbG5GTWUxdVA5NDlBVmRsSmI0d1pWczBUMGp4ZEsyUFVTOUFiMUN6akZQbFlocXIyVVhkUHBDbksxUW9aa2szcllZZGNJNEFSZG5yRHV3SkxiZmJNdjdlbkNqdkxlRnlaRDZNVUxrVlJYdEN6cmxBWmIybG9XNFVPeEVON05fSHNyM21tYzBHcnpXeUFLNkpMX2lGNi1lNWdCaEZwb08tUU1xYUZuUGF4SkFlX0xRQ2FxMVc0WExKcHdOY1dieDZFNXZrQnpUVzVZRF9mMWNUYjFlX2l2aFU?oc=5,（請點擊連結查看完整貼文）
-2026-12-19 13:49:25,一般諮詢/其他,新聞媒體,環球生技月刊,北榮攜中華電信獲2026雲端物聯網創新獎 串接18款醫材推動在宅醫療 - 環球生技月刊,"Fri, 18 Dec 2026 08:54:56 GMT",https://news.google.com/rss/articles/CBMidkFVX3lxTE8tWU9sU0d3dngwN1RETW83WUpkNUNGSWh1Rlo0QkZKVml3UllVWlZuUE5hUzhFTGdzd0dkVXoyR2pOU3V1cm9GSVRYdUU5YWZwNXlaQjFMV1RrUjZfV3k2aGRzNFhxVGdOTUJLbWJTbnhNQ2RCQUE?oc=5,（請點擊連結查看完整貼文）
-2026-12-19 13:49:25,一般諮詢/其他,新聞媒體,經濟日報,台灣盃世界大學街舞高峰會明登場！中華電信 MOD、Hami Video同步直播 - 經濟日報,"Fri, 18 Dec 2026 07:56:41 GMT",https://news.google.com/rss/articles/CBMiXEFVX3lxTE9pV2lkeFhnM1RZU2lONTFtOFV2dFRlbkU3XzhBS1dKZnZhZFR3c3ctdnFUamZ3UktaR2p3UEE4TlVLVUlVRGtnOU1XSmhfenkxX0ZrZG1lVFlEMjFO0gFiQVVfeXFMTXpZRnltOS1Ob0RkRzlydmJ0RS0ycUFfNHhxNWdzRVM2T0llRTZVSFp2TmxlR3RUVUxQM2FCTmVMS0YwbUVxZHJJY2E3VHZ4b2VuTnBQcExIRnRuZkhkQzgtbHc?oc=5,（請點擊連結查看完整貼文）
-2026-12-19 13:49:25,一般諮詢/其他,Dcard,Dcard,#我要賣 #我要賣 國營中華電信 企業管理用書 王毅 志光 - Dcard,"Fri, 18 Dec 2026 16:30:44 GMT",https://news.google.com/rss/articles/CBMiWkFVX3lxTE5iQ2hLMGp0akhMVW9mcUFQWFQ1ckRGT2VvSEltaE9FTUpTNkpEdHVMaFdkRjVfUUJQalFTQU52eUk0WVd0c1hNc2tub1JrVExoM3Z0czlRTk5GZw?oc=5,（請點擊連結查看完整貼文）
-2026-12-19 13:49:25,一般諮詢/其他,Dcard,Dcard,#我要賣 #售 中華電信勁爽流量包 5GB - Dcard,"Fri, 18 Dec 2026 17:06:45 GMT",https://news.google.com/rss/articles/CBMiWkFVX3lxTE1TVGNKckRfTnlZSk90bkozVy1HVHJLWjZETHBuNFFXczBQWmZfTy1RRlhQX3UyRUp3UDJpTTJRUzZEWTZBX3FQa0VxV3BPWXc1djJfN1FjMlB3UQ?oc=5,（請點擊連結查看完整貼文）
-2026-12-19 13:49:25,一般諮詢/其他,Dcard,Dcard,中華電信研替開跑了！ - Dcard,"Fri, 18 Dec 2026 17:29:50 GMT",https://news.google.com/rss/articles/CBMiVkFVX3lxTE9kd3NEck56SnBHd0NsSmp2WEFXRmYySjlDUlAzS243cDE3eGMtWjBnbW42ZWtFU2xidG9BREwzTEJUcWw4ZElRMGhva242OHNESHJDcTZR?oc=5,（請點擊連結查看完整貼文）
-2026-12-19 13:49:25,一般諮詢/其他,Dcard,Dcard,#分享轉貼 中華電信賺贏全年財測高標 前十一個月EPS 5.11 - Dcard,"Fri, 18 Dec 2026 07:37:07 GMT",https://news.google.com/rss/articles/CBMiV0FVX3lxTFB4QlV6SVNubnBXNUxGdDcydXIwTGNiYzk2ZHMxS0hPQUhjOXUtTms0VWQwX0VrczhIVkVGNlRWZmFLZllmTVNyQkJtQUd5by1KZFY2ejYzdw?oc=5,（請點擊連結查看完整貼文）
-2026-12-19 13:49:25,一般諮詢/其他,Dcard,Dcard,中華電信的最新討論 - Dcard,"Fri, 18 Dec 2026 17:29:50 GMT",https://news.google.com/rss/articles/CBMickFVX3lxTFA5aUp2WGROVG1hWnRfbmpEV1ktVVFTWk03WVdpQmZCSnZYZTVUeW1qOFVZNlltaEQ0ODVXRDQ3eXF3V2l0ZjlxNkphUFF1V0taX0YwNURzNjZmM1ZZcEVrZS1EdV96T2NPSERqYUpXNWw5UQ?oc=5,（請點擊連結查看完整貼文）
+2026-12-20 13:47:04,一般諮詢/其他,新聞媒體,美洲台灣日報,老謝開講-中華電信打造「海地星空」串起台灣通訊 1219 - 美洲台灣日報,"Sat, 19 Dec 2026 14:29:57 GMT",https://news.google.com/rss/articles/CBMid0FVX3lxTE50X3RPTkhtdGlNaUFKbV8xUkhEdWNSR01hWlNnSHEzNnBJSmNMTF9IMGtqbGV3T05EWEM0LWZtVHRlZkFlb3RDLXpuUVEzMkxLMXFJRDdvcFZIX1NNUWswck5RVnJXdExHekJuQ3RsaXR3dll4VXMw?oc=5,（請點擊連結查看完整貼文）
+2026-12-20 13:47:06,一般諮詢/其他,Mobile01,Mobile01,給MOD的建議(希望中華電信能夠看到) - Mobile01,"Sat, 19 Dec 2026 20:28:16 GMT",https://news.google.com/rss/articles/CBMibEFVX3lxTE1HdDJ4eGhQUW50a0M0WThjMkZYczE4RHRIM2dTajRuWTZsdk5ob3RlS0pXM0ZXb1dhWjNIWVNHWE4yTkJoYUFnNzdhbjB5Y2Jwc3p6bmhJcS0tZXAxbDFoOXBMYVRWQlphTmh4Yg?oc=5,（請點擊連結查看完整貼文）
